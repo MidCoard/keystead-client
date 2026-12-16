@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Keystead",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "minimum_chrome_version": "106",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuau8W1Fnn2hh2fFwVXWZSZpgeEDyvOEnlmXrY2QskgVtsaDe+IUeMYOnE1A/5mB/cWc4FKmfj2wdwimp5E3KFqWKXQnyc8aTjgkPAGihIzn8yJ2tL90gp6gzjqr4zUCe4YxdSDo/1w1mPII1v1/Kzn5IT+YFtkCDCJ0Qs1Pz20sH4Bs6Q2tJcnnHyxn6G5U6KgbmAwMRcrJ4XItTG5QUSGP2gs2cZkyPXFyA8uLOsWu9LC8VTPH2ZBMt5KNNa/AFLa7fYnJICgaqxeKTR+jyPfRFhSWVmVPDpuTdCHDLbhJ+36uqnFOx4WfGqVXlsp/sVJue5ylUogWh4eX3Yko5VwIDAQAB",
   "icons": {

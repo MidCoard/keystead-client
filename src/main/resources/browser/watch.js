@@ -106,7 +106,7 @@
         }
     }, true);
     const errors = {
-        offline: tr("Open Keystead. If access was revoked, pair again.", "请打开 Keystead。若授权已撤销，请重新配对。"),
+        offline: tr("Check Settings → Browser autofill in Keystead.", "请在 Keystead 的「设置 → 浏览器自动填充」中检查连接。"),
         wrongVault: tr("Open the paired vault in Keystead.", "请在 Keystead 打开配对时的保险库。"),
         unpaired: tr("Pair Keystead from the toolbar first.", "请先在工具栏的 Keystead 扩展中配对。"),
         busy: tr("Keystead is busy. Try again shortly.", "Keystead 正忙，请稍后重试。"),

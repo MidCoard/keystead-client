@@ -2514,9 +2514,24 @@ fun KeysteadClientApp(
         }
     }
 
+    LaunchedEffect(defaultClientDirectory) {
+        try {
+            if (withContext(Dispatchers.IO) { BrowserExtension.updateInstalled(defaultClientDirectory) }) {
+                actionFeedbackState.info(strings.browserUpdated)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            actionFeedbackState.error(strings.browserUpdateFailed)
+        }
+    }
+
     LaunchedEffect(browsers) {
         try {
             browsers.restore(::browserRequest)
+            if (browsers.devices.values.any { it.state.canRetry }) {
+                actionFeedbackState.error(strings.browserRecovery)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -2557,8 +2572,8 @@ fun KeysteadClientApp(
             onSettingsScopeChange = onSettingsScopeChange,
             configFilePath = effectiveConfigPath,
             pairingPending = browsers.pending != null,
-            browserDevices = browsers.devices.toMap(),
-            browserAvailable = browsers::available,
+            browserDevices = browsers.devices,
+            onRetryBrowser = { id -> uiScope.launch { browsers.retry(id, ::browserRequest) } },
             extensionFolder = extensionFolder?.toString(),
             preparingExtension = preparingExtension,
             onPrepareExtension = {

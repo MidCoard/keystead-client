@@ -72,22 +72,18 @@ val compileMacTouchIdHelper =
     tasks.register<Exec>("compileMacTouchIdHelper") {
         onlyIf { isMacHost }
         dependsOn(compileMacTouchIdHelperBinary)
+        val reuse = providers.environmentVariable("KEYSTEAD_MAC_HELPER").orElse("")
+        val script = layout.projectDirectory.file("scripts/prepare-mac-helper.sh")
         inputs.file(unsignedMacTouchIdHelper)
+        inputs.files(script, "src/main/swift/KeysteadMacSecureStore.swift", "src/main/swift/KeysteadMacSecureStore-Info.plist")
+        inputs.property("reuse", reuse)
+        if (reuse.get() !in listOf("", "release")) inputs.file(reuse.get())
         outputs.file(macTouchIdHelper)
-        doFirst {
-            val target = macTouchIdHelper.get().asFile
-            target.parentFile.mkdirs()
-            unsignedMacTouchIdHelper.get().asFile.copyTo(target, overwrite = true)
-            check(target.setExecutable(true, false)) { "Could not make the macOS Touch ID helper executable" }
-        }
         commandLine(
-            "codesign",
-            "--force",
-            "--sign",
-            "-",
-            "--identifier",
-            "top.focess.keystead.touch-id-helper",
+            "/bin/bash", script.asFile.absolutePath,
+            unsignedMacTouchIdHelper.get().asFile.absolutePath,
             macTouchIdHelper.get().asFile.absolutePath,
+            reuse.get(),
         )
     }
 
@@ -137,6 +133,9 @@ tasks.configureEach {
                     .file("compose/binaries/main/app/Keystead.app/Contents/app/resources/keystead-mac-secure-store")
                     .get()
                     .asFile
+            check(packagedHelper.readBytes().contentEquals(macTouchIdHelper.get().asFile.readBytes())) {
+                "Packaging changed the macOS Keychain helper signature"
+            }
             val shortcut = packagedHelper.resolveSibling("keystead-quick-access")
             check(shortcut.isFile && shortcut.setExecutable(true, false) && shortcut.canExecute())
             check(packagedHelper.isFile && packagedHelper.setExecutable(true, false) && packagedHelper.canExecute()) {

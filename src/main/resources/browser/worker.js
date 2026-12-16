@@ -25,7 +25,7 @@ async function pair(code) {
     if (reply.status !== "paired" || !reply.deviceKey) return { status: "invalid" };
     await deviceConnection({ port, key: await importDeviceKey(reply.deviceKey), deviceId: reply.deviceId });
     await showDeviceId().catch(() => {});
-    return { status: "paired", deviceId: reply.deviceId };
+    return { status: "paired", deviceId: reply.deviceId, connected: true };
 }
 
 // Serialize toolbar actions so reopening the popup during a handshake cannot replace a grant.
@@ -34,7 +34,13 @@ async function toolbarAction(message) {
     const connection = await deviceConnection();
     if (connection) {
         if (message.type !== "unpair" || message.deviceId !== connection.deviceId) {
-            return { status: "paired", deviceId: connection.deviceId };
+            let connected = false;
+            try {
+                connected = (await vaultRequest(connection, undefined, "status")).status === "connected";
+            } catch {
+                // Keep the local authorization while the desktop or its key store is unavailable.
+            }
+            return { status: "paired", deviceId: connection.deviceId, connected };
         }
         let revoked = false;
         try {

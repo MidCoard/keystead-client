@@ -62,6 +62,9 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: keystead-client
         run: .\gradlew.bat test --tests top.focess.keystead.client.WindowsTrayTest --no-daemon
+      - name: Keep the released Keychain helper for unchanged macOS builds
+        if: runner.os == 'macOS'
+        run: echo "KEYSTEAD_MAC_HELPER=release" >> "$GITHUB_ENV"
       - name: Package native distribution
         working-directory: keystead-client
         run: ${{ matrix.gradle }} packageDistributionForCurrentOS --no-daemon

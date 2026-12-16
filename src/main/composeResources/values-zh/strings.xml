@@ -575,7 +575,15 @@
     <string name="share_create">创建分享</string>
     <string name="share_open">打开分享</string>
     <string name="browser_authorized">已授权</string>
-    <string name="browser_unavailable">连接不可用，请重启或撤销授权</string>
+    <string name="browser_retry">重试</string>
+    <string name="browser_revoking">正在撤销授权…</string>
+    <string name="browser_restoring">正在恢复连接…</string>
+    <string name="browser_keychain">无法读取配对密钥。若 macOS 提示输入密码，请使用登录钥匙串密码（通常是 Mac 登录密码）。</string>
+    <string name="browser_storage">无法读取配对密钥。请检查系统安全存储后重试。</string>
+    <string name="browser_recovery">浏览器未连接。请在「设置 → 浏览器自动填充」中重试。</string>
+    <string name="browser_updated">扩展文件已更新。请点击浏览器工具栏中的 Keystead，重新加载扩展后刷新登录页面。</string>
+    <string name="browser_update_failed">扩展更新失败。请在设置中重新设置扩展。</string>
+    <string name="browser_unavailable">无法建立本地连接，请检查端口冲突后重试。</string>
     <string name="browser_revoked">已撤销浏览器授权。</string>
     <string name="browser_revoke_failed">授权未能完全移除，请在关闭 Keystead 前重试。</string>
     <string name="browser_setup">设置浏览器扩展</string>

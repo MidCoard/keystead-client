@@ -21,6 +21,39 @@ test("fresh installations have field controls without sign-up notifications", ()
     new vm.Script(read("watch.js"));
 });
 
+test("the popup offers a reload for outdated files or a legacy worker, and a retry for an offline app", async () => {
+    for (const [version, connected, reload] of [
+        ["1.6.0", true, true], ["1.6.2", undefined, true], ["1.6.2", false, false]
+    ]) {
+        const elements = new Map();
+        const element = id => {
+            if (!elements.has(id)) elements.set(id, { setAttribute() {}, classList: { toggle() {} } });
+            return elements.get(id);
+        };
+        let reloaded = false;
+        const requests = [];
+        const runtime = {
+            getURL: name => name, getManifest: () => ({ version }), reload() { reloaded = true; },
+            async sendMessage(message) {
+                requests.push(message.type);
+                return { status: "paired", deviceId: "test", connected };
+            }
+        };
+        const context = vm.createContext({
+            chrome: { runtime, i18n: { getUILanguage: () => "en" } },
+            fetch: async () => ({ json: async () => ({ version: "1.6.2" }) }),
+            document: { documentElement: {}, getElementById: element, querySelector: element }
+        });
+        await vm.runInContext(read("popup.js"), context);
+        assert.equal(element("form").hidden, true);
+        assert.equal(element("retry").hidden, false);
+        assert.equal(element("retry").textContent, reload ? "Reload extension" : "Retry");
+        await element("retry").onclick();
+        assert.equal(reloaded, reload);
+        assert.deepEqual(requests, reload ? ["pairingStatus"] : ["pairingStatus", "pairingStatus"]);
+    }
+});
+
 function fixture() {
     class Form {
         querySelector() { return null; }
@@ -261,6 +294,7 @@ test("worker binds messages to the sender document and never replies with a pass
     context.deviceConnection = async value => value === undefined ? saved : saved = value;
     context.vaultRequest = async (_, site, action) => {
         requested = { site, action };
+        if (action === "status") return { status: "connected" };
         if (action === "unpair") return { status: "unpaired" };
         if (action === "pair") return { status: "paired", deviceId: "aadabbbb", deviceKey: Buffer.alloc(32, 7).toString("base64") };
         return action === "fill" ? { status: "ok", ...login } : { status: "locked", unlockMethod: "touchId" };
@@ -277,10 +311,23 @@ test("worker binds messages to the sender document and never replies with a pass
     assert.equal(saved, undefined);
     const paired = await call({ type: "pair", pairingCode: "12345." + Buffer.alloc(32).toString("base64") }, popup);
     assert.equal(paired.status, "paired");
-    assert.deepEqual(Object.keys(paired), ["status", "deviceId"]);
+    assert.deepEqual(Object.keys(paired), ["status", "deviceId", "connected"]);
+    assert.equal(paired.connected, true);
     const state = await call({ type: "pairingStatus" }, popup);
     assert.equal(state.status, "paired");
     assert.equal(state.deviceId, "aadabbbb");
+    assert.equal(state.connected, true);
+    assert.deepEqual(requested, { site: undefined, action: "status" });
+    const online = context.vaultRequest;
+    const grant = saved;
+    context.vaultRequest = async () => { throw new Error("offline"); };
+    const offline = await call({ type: "pairingStatus" }, popup);
+    assert.equal(offline.connected, false);
+    assert.equal(offline.status, "paired");
+    assert.equal(offline.deviceId, state.deviceId);
+    assert.equal(grant, saved);
+    context.vaultRequest = online;
+    assert.equal((await call({ type: "pairingStatus" }, popup)).connected, true);
     assert.equal((await call({ type: "pairingStatus" })).status, "blocked");
     assert.equal((await call({ type: "unpair", deviceId: "aadabbbb" })).status, "blocked");
     assert.equal((await call({ type: "unpair", deviceId: "different" }, popup)).status, "paired");

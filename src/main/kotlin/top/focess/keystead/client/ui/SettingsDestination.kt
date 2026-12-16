@@ -13,7 +13,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import top.focess.keystead.client.BrowserGrant
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +29,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.focess.keystead.client.AutoLockTimeout
+import top.focess.keystead.client.BrowserDevice
+import top.focess.keystead.client.BrowserDeviceState
 import top.focess.keystead.client.ExtensionBrowser
 import top.focess.keystead.client.SettingsPresentation
 import top.focess.keystead.client.SettingsScope
@@ -50,8 +51,8 @@ internal fun SettingsPanel(
     onSettingsScopeChange: (SettingsScope) -> Unit,
     configFilePath: String,
     pairingPending: Boolean,
-    browserDevices: Map<UUID, BrowserGrant?>,
-    browserAvailable: (UUID) -> Boolean,
+    browserDevices: Map<UUID, BrowserDevice>,
+    onRetryBrowser: (UUID) -> Unit,
     extensionFolder: String?,
     preparingExtension: Boolean,
     onPrepareExtension: () -> Unit,
@@ -69,7 +70,7 @@ internal fun SettingsPanel(
     val connectionStatus = when {
         pairingPending -> strings.browserWaiting
         !presentation.vaultOpen -> strings.browserLocked
-        browserDevices.isNotEmpty() -> strings.browserConnected
+        browserDevices.values.any { it.state == BrowserDeviceState.AUTHORIZED } -> strings.browserConnected
         else -> null
     }
     DestinationCard {
@@ -86,7 +87,9 @@ internal fun SettingsPanel(
                 connectionStatus?.let {
                     Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                browserDevices.entries.sortedByDescending { it.value?.created }.forEach { (id, grant) ->
+                browserDevices.entries.sortedByDescending { it.value.grant?.created }.forEach { (id, device) ->
+                    val (grant, state) = device
+                    val busy = state == BrowserDeviceState.RESTORING || state == BrowserDeviceState.REVOKING
                     val date = grant?.let {
                         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
                             .format(Instant.ofEpochMilli(it.created))
@@ -101,14 +104,26 @@ internal fun SettingsPanel(
                                     listOfNotNull(grant?.browser, id.toString().take(8)).joinToString(" · "),
                                     fontWeight = FontWeight.SemiBold,
                                 )
-                                val label = if (browserAvailable(id)) strings.browserAuthorized else strings.browserUnavailable
+                                val label = when (state) {
+                                    BrowserDeviceState.AUTHORIZED -> strings.browserAuthorized
+                                    BrowserDeviceState.RESTORING -> strings.browserRestoring
+                                    BrowserDeviceState.CONNECTION_UNAVAILABLE -> strings.browserUnavailable
+                                    BrowserDeviceState.REVOKING -> strings.browserRevoking
+                                    BrowserDeviceState.REVOKE_FAILED -> strings.browserRevokeFailed
+                                    BrowserDeviceState.STORAGE_UNAVAILABLE ->
+                                        if (System.getProperty("os.name").startsWith("Mac", true)) strings.browserKeychain
+                                        else strings.browserStorage
+                                }
                                 Text(
                                     listOfNotNull(label, date).joinToString(" · "),
-                                    color = if (browserAvailable(id)) colors.secondary else colors.tertiary,
+                                    color = if (state == BrowserDeviceState.AUTHORIZED) colors.secondary else colors.tertiary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            TextButton(onClick = { onDisconnectBrowser(id) }) {
+                            if (state.canRetry) {
+                                TextButton(onClick = { onRetryBrowser(id) }) { Text(strings.browserRetry) }
+                            }
+                            TextButton(onClick = { onDisconnectBrowser(id) }, enabled = !busy) {
                                 Text(strings.browserDisconnect, color = colors.error)
                             }
                         }

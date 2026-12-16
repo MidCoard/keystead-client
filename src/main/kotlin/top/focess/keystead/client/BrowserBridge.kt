@@ -1,6 +1,7 @@
 package top.focess.keystead.client
 
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -9,6 +10,7 @@ import java.awt.EventQueue
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
@@ -26,13 +28,53 @@ import top.focess.keystead.model.SecretType
 internal object BrowserExtension {
     const val origin = "chrome-extension://glnbkhiagondjiegiindoepgdiomleml"
 
+    @Synchronized
+    fun updateInstalled(directory: Path): Boolean {
+        val folder = directory.resolve("browser-extension")
+        val manifest = folder.resolve("manifest.json")
+        if (Files.isSymbolicLink(folder) || !Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) return false
+        val installed = runCatching { JsonParser.parseString(Files.readString(manifest)).asJsonObject }
+            .getOrNull() ?: return false
+        val bundled = checkNotNull(javaClass.getResourceAsStream("/browser/manifest.json")).bufferedReader().use {
+            JsonParser.parseReader(it).asJsonObject
+        }
+        if (installed["key"] != bundled["key"]) return false
+        val current = version(installed["version"]) ?: return false
+        if (current >= checkNotNull(version(bundled["version"]))) return false
+        prepareFolder(directory)
+        return true
+    }
+
+    // Compare all four unsigned 16-bit components, including versions starting at 32768.
+    private fun version(value: JsonElement?): ULong? {
+        if (value == null || !value.isJsonPrimitive || !value.asJsonPrimitive.isString) return null
+        val parts = value.asString.split('.')
+        if (parts.size !in 1..4) return null
+        var result = 0uL
+        for (index in 0..3) {
+            val part = parts.getOrElse(index) { "0" }
+            val number = part.toUShortOrNull() ?: return null
+            if (number.toString() != part) return null
+            result = (result shl 16) or number.toULong()
+        }
+        return result
+    }
+
+    @Synchronized
     fun prepareFolder(directory: Path): Path {
         val folder = Files.createDirectories(directory.resolve("browser-extension"))
-        for (file in listOf("manifest.json", "popup.html", "popup.css", "popup.js", "bridge.js", "forms.js",
-                "watch.js", "worker.js", "keystead-icon.png")) {
+        // Publish the version last so a failed update is retried on the next launch.
+        for (file in listOf("popup.html", "popup.css", "popup.js", "bridge.js", "forms.js",
+                "watch.js", "worker.js", "keystead-icon.png", "manifest.json")) {
             val resource = if (file == "keystead-icon.png") "/$file" else "/browser/$file"
-            checkNotNull(javaClass.getResourceAsStream(resource)).use {
-                Files.copy(it, folder.resolve(file), StandardCopyOption.REPLACE_EXISTING)
+            val temp = Files.createTempFile(folder, ".keystead-", ".tmp")
+            try {
+                checkNotNull(javaClass.getResourceAsStream(resource)).use {
+                    Files.copy(it, temp, StandardCopyOption.REPLACE_EXISTING)
+                }
+                Files.move(temp, folder.resolve(file), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(temp)
             }
         }
         return folder
@@ -193,12 +235,16 @@ internal class BrowserBridge(
         } else {
             require(!closed && granted(id))
             val action = message["action"].asString
-            if (action == "unpair") {
+            if (action == "status" || action == "unpair") {
                 require(!message.has("origin") && !message.has("id"))
-                val revoke = checkNotNull(onUnpair)
-                closeAfterReply = true
-                runBlocking(ui) { revoke(this@BrowserBridge) }
-                BrowserReply("unpaired")
+                if (action == "status") {
+                    BrowserReply("connected")
+                } else {
+                    val revoke = checkNotNull(onUnpair)
+                    closeAfterReply = true
+                    runBlocking(ui) { revoke(this@BrowserBridge) }
+                    BrowserReply("unpaired")
+                }
             } else {
                 val origin = message["origin"].asString
                 require(BrowserExtension.site(origin) == origin)

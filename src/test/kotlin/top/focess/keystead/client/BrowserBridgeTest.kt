@@ -16,6 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -149,6 +150,40 @@ class BrowserBridgeTest {
     }
 
     @Test
+    fun onlyUpdatesAnOlderManagedExtension() {
+        val directory = Files.createTempDirectory("keystead-extension-update")
+        try {
+            assertFalse(BrowserExtension.updateInstalled(directory))
+            assertFalse(Files.exists(directory.resolve("browser-extension")))
+            val folder = BrowserExtension.prepareFolder(directory)
+            val manifest = folder.resolve("manifest.json")
+            val bundled = Files.readString(manifest)
+            val old = JsonParser.parseString(bundled).asJsonObject
+            old.addProperty("version", "1.0.0")
+            Files.writeString(manifest, old.toString())
+            Files.writeString(folder.resolve("worker.js"), "older")
+            assertTrue(BrowserExtension.updateInstalled(directory))
+            assertEquals(bundled, Files.readString(manifest))
+            assertFalse(Files.readString(folder.resolve("worker.js")) == "older")
+            assertFalse(BrowserExtension.updateInstalled(directory))
+            for (version in listOf("1.99.0", "32768.0", "65535.65535.65535.65535", "65536", "01.0", "1..0")) {
+                old.addProperty("version", version)
+                Files.writeString(manifest, old.toString())
+                assertFalse(BrowserExtension.updateInstalled(directory), version)
+            }
+            old.addProperty("version", 1)
+            Files.writeString(manifest, old.toString())
+            assertFalse(BrowserExtension.updateInstalled(directory))
+            old.addProperty("version", "1.0.0")
+            old.addProperty("key", "foreign")
+            Files.writeString(manifest, old.toString())
+            assertFalse(BrowserExtension.updateInstalled(directory))
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun bundledManifestHasTheAllowedExtensionId() {
         val manifest = checkNotNull(javaClass.getResourceAsStream("/browser/manifest.json")).use {
             JsonParser.parseString(it.readAllBytes().decodeToString()).asJsonObject
@@ -195,13 +230,20 @@ class BrowserBridgeTest {
     fun restartKeepsGrantsButRejectsOldRequestsAndRevocationSurvivesAnotherRestart() = runBlocking {
         val directory = Files.createTempDirectory("keystead-grants")
         val records = mutableMapOf<UUID, ByteArray>()
+        var denied: UUID? = null
         val storage = object : BrowserSecrets {
             override fun add(id: UUID, secret: ByteArray): ByteArray {
                 records[id] = secret.copyOf()
                 return byteArrayOf()
             }
-            override fun read(id: UUID, blob: ByteArray) = records.getValue(id).copyOf()
-            override fun remove(id: UUID) { records.remove(id) }
+            override fun read(id: UUID, blob: ByteArray): ByteArray {
+                check(id != denied)
+                return records.getValue(id).copyOf()
+            }
+            override fun remove(id: UUID) {
+                check(id != denied)
+                records.remove(id)
+            }
         }
         val store = BrowserGrantStore(directory, storage)
         val client = HttpClient.newHttpClient()
@@ -226,19 +268,40 @@ class BrowserBridgeTest {
             val (port, key) = authorize(grants)
             val old = encrypt(key, "list", send(port, byteArrayOf()).body())
             val other = authorize(grants)
-            val revokedId = grants.devices.values.filterNotNull().single { it.port.toString() == port }.id
+            val revokedId = grants.devices.values.mapNotNull { it.grant }.single { it.port.toString() == port }.id
             assertEquals(2, store.ids().size)
-            grants.close()
             BrowserPairings(store).use { restored ->
-                restored.restore(handle)
-                assertTrue(restored.available(revokedId))
+                // The original listeners still own both ports.
+                grants.use { restored.restore(handle) }
+                assertEquals(BrowserDeviceState.CONNECTION_UNAVAILABLE, restored.devices.getValue(revokedId).state)
+                assertEquals("Chrome", restored.devices.getValue(revokedId).grant?.browser)
+                denied = revokedId
+                restored.retry(revokedId, handle)
+                assertEquals(BrowserDeviceState.STORAGE_UNAVAILABLE, restored.devices.getValue(revokedId).state)
+                assertTrue(store.exists(revokedId))
+                denied = null
+                restored.retry(revokedId, handle)
+                assertEquals(BrowserDeviceState.AUTHORIZED, restored.devices.getValue(revokedId).state)
+                val epoch = send(port, byteArrayOf()).body()
+                assertEquals(403, send(port, encrypt(key, "status", epoch)).statusCode())
+                val status = encrypt(key, "status", epoch, toolbar = true)
+                val connected = decrypt(key, status, send(port, status).body())
+                assertEquals(setOf("status"), connected.keySet())
+                assertEquals("connected", connected["status"].asString)
                 assertEquals(403, send(port, old).statusCode())
                 val fresh = encrypt(key, "list", send(port, byteArrayOf()).body())
                 val reply = decrypt(key, fresh, send(port, fresh).body())
                 assertEquals("locked", reply["status"].asString)
                 assertFalse(reply.has("accounts"))
+                denied = revokedId
+                assertFailsWith<IllegalStateException> { restored.revoke(revokedId) }
+                assertFalse(store.exists(revokedId))
+                restored.retry(revokedId, handle)
+                assertEquals(BrowserDeviceState.REVOKE_FAILED, restored.devices.getValue(revokedId).state)
+                denied = null
                 restored.revoke(revokedId)
-                assertFalse(restored.available(revokedId))
+                restored.retry(revokedId, handle)
+                assertFalse(restored.devices.containsKey(revokedId))
                 assertFalse(records.containsKey(revokedId))
             }
             BrowserPairings(store).use { restored ->

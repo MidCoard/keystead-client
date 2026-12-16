@@ -143,7 +143,9 @@ private class PlatformBrowserSecrets(private val home: Path) : BrowserSecrets {
         val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         try {
             process.outputStream.use { stream -> if (input != null) stream.write(input) }
-            check(process.waitFor(15, TimeUnit.SECONDS) && process.exitValue() == 0) { "Browser credential store unavailable" }
+            // A Keychain access prompt can outlive a normal helper invocation.
+            val timeout = if (mac && operation == "read") 120L else 15L
+            check(process.waitFor(timeout, TimeUnit.SECONDS) && process.exitValue() == 0) { "Browser credential store unavailable" }
             return process.inputStream.use { it.readNBytes(8192) }
         } finally {
             if (process.isAlive) process.destroyForcibly()

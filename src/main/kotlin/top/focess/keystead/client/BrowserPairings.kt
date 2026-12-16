@@ -7,39 +7,66 @@ import androidx.compose.runtime.setValue
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+
+internal enum class BrowserDeviceState {
+    RESTORING, AUTHORIZED, STORAGE_UNAVAILABLE, CONNECTION_UNAVAILABLE, REVOKING, REVOKE_FAILED;
+
+    val canRetry: Boolean get() = this == STORAGE_UNAVAILABLE || this == CONNECTION_UNAVAILABLE
+}
+
+internal data class BrowserDevice(val grant: BrowserGrant?, val state: BrowserDeviceState)
 
 /** Owned by the desktop UI thread. Only credential-store IO leaves that thread. */
 internal class BrowserPairings(private val store: BrowserGrantStore) : AutoCloseable {
     private val active = mutableStateMapOf<UUID, BrowserBridge>()
-    val devices = mutableStateMapOf<UUID, BrowserGrant?>()
+    private val entries = mutableStateMapOf<UUID, BrowserDevice>()
+    private var closed = false
+    val devices: Map<UUID, BrowserDevice> get() = entries.toMap()
     var pending by mutableStateOf<BrowserBridge?>(null)
         private set
 
     fun authorized(bridge: BrowserBridge) = active[bridge.id] === bridge
-    fun available(id: UUID) = active.containsKey(id)
 
     suspend fun restore(handle: suspend (BrowserBridge, BrowserRequest) -> BrowserReply) {
         for (id in withContext(Dispatchers.IO) { store.ids() }) {
-            try {
-                val (grant, key) = withContext(Dispatchers.IO) {
-                    store.read(id) { grant, key -> grant to key.copyOf() }
+            if (closed) return
+            if (id !in entries) restoreDevice(id, handle)
+        }
+    }
+
+    suspend fun retry(id: UUID, handle: suspend (BrowserBridge, BrowserRequest) -> BrowserReply) {
+        if (!closed && entries[id]?.state?.canRetry == true) restoreDevice(id, handle)
+    }
+
+    private suspend fun restoreDevice(id: UUID, handle: suspend (BrowserBridge, BrowserRequest) -> BrowserReply) {
+        val restoring = BrowserDevice(entries[id]?.grant, BrowserDeviceState.RESTORING)
+        entries[id] = restoring
+        val key = ByteArray(32)
+        var unavailable = restoring.copy(state = BrowserDeviceState.STORAGE_UNAVAILABLE)
+        try {
+            val grant = runInterruptible(Dispatchers.IO) {
+                store.read(id) { grant, secret ->
+                    secret.copyInto(key)
+                    grant
                 }
-                try {
-                    devices[id] = grant
-                    active[id] = BrowserBridge(
-                        grant.vault, grant.vaultPath, grant.port, key, id, store::exists,
-                        onUnpair = ::unpairBrowser, handle = handle,
-                    )
-                } finally {
-                    key.fill(0)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // A busy port or locked key store must not silently erase an authorization.
-                if (!devices.containsKey(id)) devices[id] = null
             }
+            // Revocation or shutdown may have superseded this read while Keychain was prompting.
+            if (entries[id] !== restoring || !store.exists(id)) return
+            unavailable = BrowserDevice(grant, BrowserDeviceState.CONNECTION_UNAVAILABLE)
+            active[id] = BrowserBridge(
+                grant.vault, grant.vaultPath, grant.port, key, id, store::exists,
+                onUnpair = ::unpairBrowser, handle = handle,
+            )
+            entries[id] = BrowserDevice(grant, BrowserDeviceState.AUTHORIZED)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Keep the saved authorization for a manual retry.
+        } finally {
+            key.fill(0)
+            if (entries[id] === restoring) entries[id] = unavailable
         }
     }
 
@@ -50,6 +77,7 @@ internal class BrowserPairings(private val store: BrowserGrantStore) : AutoClose
         onFailure: () -> Unit,
         handle: suspend (BrowserBridge, BrowserRequest) -> BrowserReply,
     ): String {
+        check(!closed)
         cancelPending()
         val listener = BrowserBridge(vault, path, granted = store::exists, onUnpair = ::unpairBrowser, onPaired = pair@{ bridge, name, key ->
             if (pending !== bridge || !current()) return@pair false
@@ -60,7 +88,7 @@ internal class BrowserPairings(private val store: BrowserGrantStore) : AutoClose
                     withContext(Dispatchers.IO) { store.revoke(grant.id) }
                     return@pair false
                 }
-                devices[grant.id] = grant
+                entries[grant.id] = BrowserDevice(grant, BrowserDeviceState.AUTHORIZED)
                 active[grant.id] = bridge
                 pending = null
                 true
@@ -86,18 +114,28 @@ internal class BrowserPairings(private val store: BrowserGrantStore) : AutoClose
     }
 
     suspend fun revoke(id: UUID) {
+        if (entries[id]?.state == BrowserDeviceState.REVOKING) return
         active.remove(id)?.close()
         removeGrant(id)
     }
 
     private suspend fun removeGrant(id: UUID) {
-        withContext(Dispatchers.IO) { store.revoke(id) }
-        devices.remove(id)
+        val device = entries[id] ?: return
+        entries[id] = device.copy(state = BrowserDeviceState.REVOKING)
+        try {
+            withContext(Dispatchers.IO) { store.revoke(id) }
+            entries.remove(id)
+        } catch (error: Exception) {
+            if (!closed) entries[id] = device.copy(state = BrowserDeviceState.REVOKE_FAILED)
+            throw error
+        }
     }
 
     override fun close() {
+        closed = true
         cancelPending()
         active.values.forEach { it.close() }
         active.clear()
+        entries.clear()
     }
 }

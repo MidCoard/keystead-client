@@ -324,6 +324,14 @@ internal interface Strings {
     val shareCreate: String
     val shareOpen: String
     val browserAuthorized: String
+    val browserRetry: String
+    val browserRevoking: String
+    val browserRestoring: String
+    val browserKeychain: String
+    val browserStorage: String
+    val browserRecovery: String
+    val browserUpdated: String
+    val browserUpdateFailed: String
     val browserUnavailable: String
     val browserRevoked: String
     val browserRevokeFailed: String

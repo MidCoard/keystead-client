@@ -37,7 +37,7 @@ async function vaultRequest(connection, site, action, id, signup) {
     if (!connection) throw new Error("unpaired");
     if (!/^\d{4,5}$/.test(connection.port)) throw new Error("invalid");
     const { key, port } = connection;
-    const signal = AbortSignal.timeout(action === "unpair" ? 3500 : 10000);
+    const signal = AbortSignal.timeout(action === "status" ? 2000 : action === "unpair" ? 3500 : 10000);
     async function post(body) {
         const response = await fetch("http://127.0.0.1:" + port + "/keystead", {
             method: "POST", body, redirect: "error", credentials: "omit", cache: "no-store", signal
@@ -66,7 +66,7 @@ async function vaultRequest(connection, site, action, id, signup) {
         name: "AES-GCM", iv: data.slice(0, 12), additionalData: encoder.encode("reply:" + toBase64(iv))
     }, key, data.slice(12));
     const reply = JSON.parse(new TextDecoder().decode(result));
-    if (!["ok", "paired", "unpaired", "created", "editing", "locked", "unlocking", "desktop", "saved", "duplicate"].includes(reply.status)) throw new Error(reply.status);
+    if (!["ok", "connected", "paired", "unpaired", "created", "editing", "locked", "unlocking", "desktop", "saved", "duplicate"].includes(reply.status)) throw new Error(reply.status);
     return reply;
 }
 

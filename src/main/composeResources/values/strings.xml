@@ -575,7 +575,15 @@
     <string name="share_create">Create</string>
     <string name="share_open">Open</string>
     <string name="browser_authorized">Authorized</string>
-    <string name="browser_unavailable">Unavailable · restart or revoke</string>
+    <string name="browser_retry">Retry</string>
+    <string name="browser_revoking">Revoking access…</string>
+    <string name="browser_restoring">Restoring connection…</string>
+    <string name="browser_keychain">Could not read the pairing key. If macOS asks, use your login keychain password (usually your Mac login password).</string>
+    <string name="browser_storage">Could not read the pairing key. Check secure storage and retry.</string>
+    <string name="browser_recovery">Browser disconnected. Retry in Settings → Browser autofill.</string>
+    <string name="browser_updated">Extension files updated. Reload Keystead from its toolbar popup, then refresh login tabs.</string>
+    <string name="browser_update_failed">Could not update the extension. Try Set up extension in Settings.</string>
+    <string name="browser_unavailable">Could not open the local connection. Check for a port conflict and retry.</string>
     <string name="browser_revoked">Browser authorization revoked.</string>
     <string name="browser_revoke_failed">Could not finish removing the authorization. Retry before closing Keystead.</string>
     <string name="browser_setup">Set up extension</string>

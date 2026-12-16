@@ -32,3 +32,8 @@ p:empty { display: none; }
     #paired { color: #62dbae; }
     #device-id { color: #abbaca; }
 }
+#paired.offline { color: #915100; }
+#paired.offline::before { background: #df9424; }
+@media (prefers-color-scheme: dark) {
+    #paired.offline { color: #ffca7d; }
+}
