@@ -9,6 +9,9 @@ class SecretListFilterTest {
         listOf(
             SecretListItem(
                 id = "github-login",
+                username = "alice@example.org",
+                url = "https://login.example.net",
+                tags = setOf("personal"),
                 title = "GitHub password",
                 type = SecretType.LOGIN_PASSWORD.name,
                 category = "development",
@@ -66,6 +69,13 @@ class SecretListFilterTest {
             listOf("ssh-key"),
             SecretListFilter.apply(secrets, SecretListQuery(type = SecretType.SSH_KEY.name)).map { it.id },
         )
+    }
+
+    @Test
+    fun matchesLoginAndTagWithoutRevealingThePassword() {
+        for (term in listOf("ALICE@", "login.example", "personal")) {
+            assertEquals("github-login", SecretListFilter.apply(secrets, SecretListQuery(text = term)).single().id)
+        }
     }
 
     @Test

@@ -11,6 +11,33 @@ import top.focess.keystead.service.SyncRecordEventId
 
 class PersonalVaultRecordInventoryTest {
     @Test
+    fun backgroundSyncOnlyCallsForReviewOnActionableDifferences() {
+        val strings = top.focess.keystead.client.i18n.EnStrings
+        val local = encrypted("example", 1, "first")
+        val same = remote(1, local)
+        val newer = remote(2, encrypted("example", 2, "second"))
+        assertEquals(null, verifiedInventory(listOf(local), emptyList()).attention(strings))
+        assertEquals(null, verifiedInventory(listOf(local), listOf(same)).attention(strings))
+        assertEquals("${strings.syncReview} (1)", verifiedInventory(listOf(local), listOf(newer)).attention(strings))
+        assertEquals(strings.syncAttention, verifiedInventory(listOf(local), listOf(same.copy(eventId = "bad"))).attention(strings))
+        assertEquals(strings.syncMismatch, verifiedInventory(listOf(local), listOf(same.copy(fingerprint = "other"))).attention(strings))
+    }
+
+    @Test
+    fun pollingReadsOnlyOnePageUnlessRecordsChangeOrHistoryNeedsRechecking() {
+        val sync = BackgroundSync()
+        val event = remote(1, encrypted("example", 1, "first"))
+        val page = PersonalVaultRecordPage(1L, emptyList(), 1L, false, null)
+        val full = listOf(event)
+        assertEquals(full, sync.changedRecords(null, { error("No cursor") }, { full }))
+        repeat(4) {
+            assertEquals(null, sync.changedRecords(1L, { page }, { error("Unnecessary full refresh") }))
+        }
+        assertEquals(emptyList(), sync.changedRecords(1L, { error("Recheck purges") }, { emptyList() }))
+        assertEquals(full, sync.changedRecords(1L, { page.copy(highestSequence = 2) }, { full }))
+    }
+
+    @Test
     fun unavailableVerifierIsNotMisreportedAsCorruptCiphertext() {
         val row = encrypted("unavailable", 1, "payload")
         assertFailsWith<IllegalStateException> {
@@ -34,6 +61,7 @@ class PersonalVaultRecordInventoryTest {
             canonicalContentKey = { error("Must reject event ID before inspecting ciphertext") },
         )
         assertEquals(RecordComparisonStatus.HASH_MISMATCH, invalid.comparisons!!.single().status)
+        assertFalse(invalid.comparisons.single().canReviewDownload)
         assertEquals(1, invalid.invalidRemoteRecords)
     }
 
@@ -82,6 +110,7 @@ class PersonalVaultRecordInventoryTest {
         assertFalse(comparison.localDeleted ?: true)
         assertTrue(comparison.serverDeleted ?: false)
         assertEquals(RecordComparisonStatus.CONFLICT, comparison.status)
+        assertTrue(comparison.canReviewDownload)
     }
 
     @Test
@@ -106,6 +135,9 @@ class PersonalVaultRecordInventoryTest {
 
         assertFalse(inventory.vaultMismatch)
         assertEquals(5, inventory.comparisons?.size)
+        val entries = inventory.comparisons.orEmpty()
+        assertEquals(setOf("server-only", "server-newer"), entries.filter { it.canReviewDownload }.map { it.secretId }.toSet())
+        assertEquals(setOf("local-only", "local-newer", "server-newer"), entries.filter { it.canUpload }.map { it.secretId }.toSet())
         assertEquals(RecordComparisonStatus.MATCHED, inventory.statusOf("same"))
         assertEquals(RecordComparisonStatus.LOCAL_ONLY, inventory.statusOf("local-only"))
         assertEquals(RecordComparisonStatus.SERVER_ONLY, inventory.statusOf("server-only"))

@@ -70,7 +70,17 @@ internal data class RecordComparisonEntry(
     val localDeleted: Boolean?,
     val serverDeleted: Boolean?,
     val status: RecordComparisonStatus,
-)
+    val serverVerified: Boolean = false,
+) {
+    val canReviewDownload: Boolean
+        get() = serverVerified && when (status) {
+            RecordComparisonStatus.SERVER_NEWER, RecordComparisonStatus.SERVER_ONLY, RecordComparisonStatus.CONFLICT -> true
+            else -> false
+        }
+
+    val canUpload: Boolean
+        get() = localRevision != null && status != RecordComparisonStatus.MATCHED
+}
 
 internal data class RemoteRecordHistoryEntry(
     val serverSequence: Long,
@@ -98,6 +108,7 @@ internal data class PersonalVaultRecordInventory(
     val comparisons: List<RecordComparisonEntry>?,
     val invalidRemoteRecords: Int,
     val legacyRemoteRecords: Int,
+    val serverTitles: Map<String, String> = emptyMap(),
 ) {
     companion object {
         fun compare(
@@ -238,6 +249,7 @@ internal data class PersonalVaultRecordInventory(
                 localDeleted = local?.deleted(),
                 serverDeleted = remote?.deleted,
                 status = status,
+                serverVerified = remote != null && verification[remote.serverSequence] == RemoteRecordVerification.VERIFIED,
             )
         }
     }

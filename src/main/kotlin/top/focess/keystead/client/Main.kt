@@ -25,8 +25,10 @@ import androidx.compose.ui.window.rememberWindowState
 import com.sun.jna.Native
 import com.sun.jna.platform.win32.WinDef
 import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -107,20 +109,30 @@ fun main(args: Array<String>) = application {
         remember(brandImage) {
             BitmapPainter(brandImage.toComposeImageBitmap())
         }
+    val workArea = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
     val windowState =
         rememberWindowState(
-            width = (KeysteadWindowMetrics.WideBreakpointDp + 120).dp,
-            height = 820.dp,
+            width = minOf(KeysteadWindowMetrics.WideBreakpointDp + 120, workArea.width).dp,
+            height = minOf(820, workArea.height).dp,
         )
-    var windowVisible by remember { mutableStateOf(true) }
+    val mainWindow = remember(windowState) { DesktopWindowController(windowState) }
     val desktopController = remember { DesktopAppController() }
+    DisposableEffect(desktopController) {
+        val shortcut = QuickAccessShortcut(
+            onAvailability = { desktopController.shortcutReady = it },
+            onOpen = { desktopController.onQuickAccess() },
+        )
+        shortcut.start()
+        onDispose { shortcut.close() }
+    }
     val trayEnabled = remember { DesktopTrayPolicy.isEnabled(isTraySupported, args.asList()) }
     val trayStrings = desktopController.locale.strings
     if (trayEnabled && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
         WindowsTray(
             image = brandImage,
             strings = trayStrings,
-            onOpen = { windowVisible = true },
+            vaultOpen = desktopController.vaultOpen,
+            onOpen = mainWindow::open,
             onLock = desktopController::lockVault,
             onQuit = ::exitApplication,
         )
@@ -128,10 +140,14 @@ fun main(args: Array<String>) = application {
         Tray(
             icon = appIcon,
             tooltip = trayStrings.appTitle,
-            onAction = { windowVisible = true },
+            onAction = mainWindow::open,
             menu = {
-                Item(trayStrings.openApplication, onClick = { windowVisible = true })
-                Item(trayStrings.lock, onClick = desktopController::lockVault)
+                Item(trayStrings.openApplication, onClick = mainWindow::open)
+                Item(
+                    trayStrings.quickAccess + if (desktopController.shortcutReady) "   " + QuickAccessShortcut.label else "",
+                    onClick = { desktopController.onQuickAccess() },
+                )
+                Item(trayStrings.lock, enabled = desktopController.vaultOpen, onClick = desktopController::lockVault)
                 Separator()
                 Item(trayStrings.quit, onClick = ::exitApplication)
             },
@@ -142,12 +158,12 @@ fun main(args: Array<String>) = application {
             when (DesktopClosePolicy.action(trayEnabled)) {
                 DesktopCloseAction.LOCK_AND_HIDE -> {
                     desktopController.lockVault()
-                    windowVisible = false
+                    mainWindow.hide()
                 }
                 DesktopCloseAction.EXIT -> exitApplication()
             }
         },
-        visible = windowVisible,
+        visible = mainWindow.visible,
         title = "Keystead",
         icon = appIcon,
         state = windowState,
@@ -155,10 +171,11 @@ fun main(args: Array<String>) = application {
         DisposableEffect(Unit) {
             window.minimumSize =
                 Dimension(
-                    KeysteadWindowMetrics.minimumWidthPixels(),
-                    KeysteadWindowMetrics.minimumHeightPixels(),
+                    minOf(KeysteadWindowMetrics.minimumWidthPixels(), workArea.width),
+                    minOf(KeysteadWindowMetrics.minimumHeightPixels(), workArea.height),
                 )
-            onDispose {}
+            mainWindow.attach(window)
+            onDispose { mainWindow.detach() }
         }
         val systemClipboard = androidx.compose.ui.platform.LocalClipboard.current
         val retryingClipboard = remember { RetryingClipboard(systemClipboard) }
@@ -173,6 +190,7 @@ fun main(args: Array<String>) = application {
                     KeysteadClientApp(
                         windowHandle = { WinDef.HWND(Native.getWindowPointer(window)) },
                         desktopController = desktopController,
+                        bringToFront = mainWindow::open,
                     )
                 }
             }
@@ -184,6 +202,7 @@ fun main(args: Array<String>) = application {
 fun KeysteadClientApp(
     windowHandle: () -> WinDef.HWND? = { null },
     desktopController: DesktopAppController = DesktopAppController(),
+    bringToFront: () -> Unit = {},
 ) {
     val globalSettingsStore = remember {
         ClientSettingsStore(defaultClientDirectory.resolve("settings.json"))
@@ -246,7 +265,6 @@ fun KeysteadClientApp(
         onDispose(listener::close)
     }
     val strings by rememberUpdatedState(locale.strings)
-    androidx.compose.runtime.SideEffect { desktopController.locale = locale }
     val currentTouchIdAuthenticationReason by
         rememberUpdatedState(strings.touchIdAuthenticationReason)
     val serverConnectionSettings =
@@ -259,6 +277,13 @@ fun KeysteadClientApp(
     var fingerprint by remember { mutableStateOf("") }
     var masterPassword by remember { mutableStateOf("") }
     var session by remember { mutableStateOf<LocalVaultSession?>(null) }
+    val browsers = remember { BrowserPairings(BrowserGrantStore(defaultClientDirectory)) }
+    DisposableEffect(browsers) { onDispose { browsers.close() } }
+    LaunchedEffect(browsers.pending, session) {
+        val pending = browsers.pending ?: return@LaunchedEffect
+        if (session != null && fingerprint == pending.vault) delay(120_000)
+        if (browsers.pending === pending) browsers.cancelPending()
+    }
     var secrets by remember { mutableStateOf<List<SecretListItem>>(emptyList()) }
     var selectedSecretId by remember { mutableStateOf<String?>(null) }
     var filterText by remember { mutableStateOf("") }
@@ -288,7 +313,11 @@ fun KeysteadClientApp(
     var passwordCheckToken by remember { mutableStateOf<Any?>(null) }
     val passwordChecker = remember { PwnedPasswordChecker() }
     val passwordBreachAuditor = remember(passwordChecker) { PasswordBreachAuditor(passwordChecker) }
-    var savedPasswordBreachFindings by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val breachStore = remember(session, fingerprint) { BreachNoticeStore(defaultClientDirectory, fingerprint) }
+    var auditedFindings by remember(breachStore) { mutableStateOf<Map<String, BreachFinding>>(emptyMap()) }
+    var acknowledgedBreaches by remember(breachStore) { mutableStateOf<Set<String>?>(null) }
+    var savingBreaches by remember(breachStore) { mutableStateOf(false) }
+    var healthFilter by remember(breachStore) { mutableStateOf<HealthFilter?>(null) }
     val uiScope = rememberCoroutineScope()
     var autoLockSaveJob by remember(effectiveSettingsStore) {
         mutableStateOf<kotlinx.coroutines.Job?>(null)
@@ -421,6 +450,13 @@ fun KeysteadClientApp(
     }
     var currentDestination by remember {
         mutableStateOf(top.focess.keystead.client.ui.KeysteadDestination.SECRETS)
+    }
+    var quickAccess by remember { mutableStateOf(false) }
+    LaunchedEffect(quickAccess, session) {
+        if (quickAccess && session == null) {
+            delay(60_000)
+            quickAccess = false
+        }
     }
     var inspectorSheetOpen by remember { mutableStateOf(false) }
 
@@ -619,7 +655,6 @@ fun KeysteadClientApp(
                     serverUsername = restored.username
                     clearVaultAccessState()
                     serverAvailability = ServerAvailability.ONLINE
-                    status = strings.signedInRestored
                 }
             } catch (error: KeysteadAuthenticationException) {
                 serverAvailability = ServerAvailability.ONLINE
@@ -739,29 +774,44 @@ fun KeysteadClientApp(
         remember(secrets) {
             secrets
                 .filter { it.type == SecretType.LOGIN_PASSWORD.name }
-                .map { it.id to it.revision }
+                .associate { it.id to it.revision }
         }
-    LaunchedEffect(session, savedPasswordAuditKey) {
+    val currentFindings = remember(auditedFindings, savedPasswordAuditKey) {
+        auditedFindings.currentFindings(savedPasswordAuditKey)
+    }
+    val pendingBreaches = remember(currentFindings, acknowledgedBreaches, breachStore) {
+        currentFindings.mapValues { (id, finding) -> breachStore.key(id, finding.revision) }
+            .filterValues { it !in acknowledgedBreaches.orEmpty() }
+    }
+    var localHealth by remember(breachStore, savedPasswordAuditKey) { mutableStateOf<LocalPasswordHealth?>(null) }
+    var auditFailures by remember(breachStore, savedPasswordAuditKey) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(breachStore, savedPasswordAuditKey) {
         val current = session
         if (current == null || savedPasswordAuditKey.isEmpty()) {
-            savedPasswordBreachFindings = emptyMap()
+            auditFailures = 0
+            auditedFindings = emptyMap()
             return@LaunchedEffect
         }
         val secretsToCheck = secrets.filter { it.type == SecretType.LOGIN_PASSWORD.name }
         delay(750)
-        val result =
-            withContext(Dispatchers.IO) {
-                passwordBreachAuditor.audit(current, secretsToCheck)
+        localHealth = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            LocalPasswordHealth.scan(current, savedPasswordAuditKey.keys)
+        }
+        val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            passwordBreachAuditor.audit(current, secretsToCheck)
+        }
+        if (acknowledgedBreaches == null && result.findings.isNotEmpty()) {
+            acknowledgedBreaches = withContext(Dispatchers.IO) { breachStore.load() }
+        }
+        if (session === current && !vaultLockState.pending) {
+            val updated = result.mergeFindings(currentFindings, savedPasswordAuditKey)
+            val newCount = updated.count { (id, finding) ->
+                id !in currentFindings && breachStore.key(id, finding.revision) !in acknowledgedBreaches.orEmpty()
             }
-        if (session === current) {
-            val activeSecretIds = secretsToCheck.mapTo(hashSetOf()) { it.id }
-            val previousFindings = savedPasswordBreachFindings
-            val retainedFindings =
-                previousFindings.filterKeys { it in activeSecretIds && it !in result.checkedSecretIds }
-            savedPasswordBreachFindings = retainedFindings + result.findings
-            val newlyDetected = result.findings.any { (id, count) -> previousFindings[id] != count }
-            if (newlyDetected) {
-                actionFeedbackState.error(strings.passwordBreachAuditFound(result.findings.size))
+            auditFailures = result.failed
+            auditedFindings = updated
+            if (newCount > 0 && currentDestination != top.focess.keystead.client.ui.KeysteadDestination.SECRETS) {
+                actionFeedbackState.error(strings.passwordBreachAuditFound(newCount))
             }
         }
     }
@@ -773,6 +823,7 @@ fun KeysteadClientApp(
         )
 
     fun applyVaultUiSnapshot(snapshot: VaultUiSnapshot) {
+        if (secrets != snapshot.secrets) recordInventory = null
         secrets = snapshot.secrets
         deviceKeySlots = snapshot.deviceKeySlots
         if (selectedSecretId !in secrets.map { it.id }) {
@@ -791,6 +842,7 @@ fun KeysteadClientApp(
     }
 
     fun lockVault(nextStatus: String = strings.vaultLocked) {
+        quickAccess = false
         vaultLockState = vaultLockState.request()
         showTotpCode = false
         totpCode = ""
@@ -829,7 +881,9 @@ fun KeysteadClientApp(
         inspectorSheetOpen = false
         actionFeedbackState.info(nextStatus)
         recordInventory = null
-        savedPasswordBreachFindings = emptyMap()
+        serverRecords = emptyList()
+        auditedFindings = emptyMap()
+        healthFilter = null
         pendingSyncComparison = null
         syncAccept.clear()
         unlockError = null
@@ -854,9 +908,23 @@ fun KeysteadClientApp(
         }
     }
 
+    androidx.compose.runtime.SideEffect {
+        desktopController.locale = locale
+        desktopController.vaultOpen = vaultLockState.exposesVault(session != null)
+    }
     DisposableEffect(desktopController) {
         desktopController.onLockVault = { lockVault() }
-        onDispose { desktopController.onLockVault = {} }
+        desktopController.onQuickAccess = {
+            bringToFront()
+            if (!vaultLockState.pending) {
+                if (session == null) currentDestination = top.focess.keystead.client.ui.KeysteadDestination.SECRETS
+                quickAccess = true
+            }
+        }
+        onDispose {
+            desktopController.onLockVault = {}
+            desktopController.onQuickAccess = {}
+        }
     }
 
     fun <T> runAction(
@@ -1029,24 +1097,35 @@ fun KeysteadClientApp(
         }
     }
 
+    fun compareRecordInventory(current: LocalVaultSession?, remote: List<PersonalVaultRecord>): RecordInventorySnapshot {
+        val inventory = PersonalVaultRecordInventory.compare(
+            localRecords = current?.currentPersonalRecords(),
+            remoteRecords = remote,
+            localFingerprint = current?.fingerprintValue(),
+            canonicalContentKey = current?.let { it::canonicalSyncContentKey },
+        )
+        if (current == null || inventory.vaultMismatch) return RecordInventorySnapshot(remote, inventory)
+        val titles = mutableMapOf<String, String>()
+        val latest = remote.associateBy { it.serverSequence }
+        for (entry in inventory.comparisons.orEmpty()) {
+            if (!entry.serverVerified || entry.status != RecordComparisonStatus.SERVER_ONLY || entry.serverDeleted == true) continue
+            val record = latest[entry.serverSequence] ?: continue
+            current.previewRecordTitle(record.toEncryptedSyncRecord())?.let { titles[entry.secretId] = it }
+        }
+        return RecordInventorySnapshot(remote, inventory.copy(serverTitles = titles))
+    }
+
     fun loadRecordInventory(
         current: LocalVaultSession?,
         client: KeysteadServerClient,
     ): RecordInventorySnapshot {
-        val remote = client.listAllPersonalRecords()
-        return RecordInventorySnapshot(
-            serverRecords = remote,
-            inventory =
-                PersonalVaultRecordInventory.compare(
-                    localRecords = current?.currentPersonalRecords(),
-                    remoteRecords = remote,
-                    localFingerprint = current?.fingerprintValue(),
-                    canonicalContentKey = current?.let { it::canonicalSyncContentKey },
-                ),
-        )
+        return compareRecordInventory(current, client.listAllPersonalRecords())
     }
 
+    var syncCheckFailures by remember(session, serverAuthSession) { mutableStateOf(0) }
+
     fun applyRecordInventory(snapshot: RecordInventorySnapshot) {
+        syncCheckFailures = 0
         serverRecords = snapshot.serverRecords
         recordInventory = snapshot.inventory
     }
@@ -1324,6 +1403,7 @@ fun KeysteadClientApp(
             },
         ) { (pulled, vaultSnapshot, inventorySnapshot) ->
             conflictAssessment = null
+            applyVaultUiSnapshot(vaultSnapshot)
             applyRecordInventory(inventorySnapshot)
             status =
                 strings.pulledRecords(
@@ -1333,7 +1413,6 @@ fun KeysteadClientApp(
             if (pulled.rejected.isNotEmpty()) {
                 actionFeedbackState.error(strings.rejectedServerRecords(pulled.rejected.size))
             }
-            applyVaultUiSnapshot(vaultSnapshot)
         }
     }
 
@@ -1342,26 +1421,17 @@ fun KeysteadClientApp(
         val inventory = recordInventory
         val remote = serverRecords
         val comparisons = inventory?.comparisons
-        if (inventory == null || comparisons == null) return
+        if (inventory == null || inventory.vaultMismatch || comparisons == null) return
         runAction(
             group = UiActionGroup.SYNC,
             serverAction = true,
             isCurrent = { session === current && recordInventory === inventory },
             work = {
-            val items =
+                val events = remote.associateBy { it.serverSequence }
                 comparisons
-                    .filter {
-                        it.status == RecordComparisonStatus.SERVER_NEWER ||
-                            it.status == RecordComparisonStatus.SERVER_ONLY ||
-                            it.status == RecordComparisonStatus.HASH_MISMATCH ||
-                            it.status == RecordComparisonStatus.CONFLICT
-                    }
+                    .filter { it.canReviewDownload }
                     .mapNotNull { entry ->
-                        val serverPvr =
-                            remote
-                                .filter { it.secretId == entry.secretId }
-                                .maxWithOrNull(compareBy<PersonalVaultRecord> { it.revision }.thenBy { it.serverSequence })
-                                ?: return@mapNotNull null
+                        val serverPvr = events[entry.serverSequence] ?: return@mapNotNull null
                         val serverRecord = serverPvr.toEncryptedSyncRecord()
                         val serverFields =
                             current.previewSyncRecordFields(serverRecord) ?: return@mapNotNull null
@@ -1375,7 +1445,6 @@ fun KeysteadClientApp(
                             serverRecord = serverRecord,
                         )
                     }
-                items
             },
         ) { items ->
             syncAccept.clear()
@@ -1396,7 +1465,7 @@ fun KeysteadClientApp(
             serverAction = true,
             isCurrent = { session === current && serverAuthSession === authenticated },
             work = {
-            val report = current.importSelectedSyncRecords(items.map { it.serverRecord })
+                val report = current.importSelectedSyncRecords(items.map { it.serverRecord })
                 Triple(
                     report,
                     readVaultUiSnapshot(current),
@@ -1405,7 +1474,7 @@ fun KeysteadClientApp(
             },
         ) { (report, vaultSnapshot, inventorySnapshot) ->
             conflictAssessment = null
-            status = strings.pulledRecords(report.imported, report.imported.toString())
+            status = strings.syncApplied(report.imported)
             if (report.rejected.isNotEmpty()) {
                 actionFeedbackState.error(strings.rejectedServerRecords(report.rejected.size))
             }
@@ -1627,8 +1696,38 @@ fun KeysteadClientApp(
             provider = filterProvider,
             software = filterSoftware,
         )
-    val visibleSecrets = SecretListFilter.apply(secrets, secretListQuery)
-    val selectedSecret = secrets.firstOrNull { it.id == selectedSecretId }
+    var today by remember { mutableStateOf(java.time.LocalDate.now()) }
+    LaunchedEffect(session) {
+        while (session != null) {
+            today = java.time.LocalDate.now()
+            delay(60_000)
+        }
+    }
+    val health = remember(secrets, currentFindings, localHealth, auditFailures, today) {
+        PasswordHealth.summarize(secrets, currentFindings.keys, localHealth, auditFailures, today)
+    }
+    val visibleSecrets = remember(secrets, secretListQuery, healthFilter, health) {
+        val filter = healthFilter
+        if (filter != null) {
+            SecretListFilter.apply(secrets.filter { it.id in health.ids(filter) }, SecretListQuery())
+        } else {
+            SecretListFilter.apply(secrets, secretListQuery)
+        }
+    }
+    val pendingBreachTitles = remember(secrets, pendingBreaches) {
+        secrets.filter { it.id in pendingBreaches }.map { it.title }
+    }
+    val selectedSecret = visibleSecrets.firstOrNull { it.id == selectedSecretId }
+    LaunchedEffect(selectedSecretId, selectedSecret) {
+        if (selectedSecretId != null && selectedSecret == null) {
+            selectedSecretId = null
+            revealLifecycle.clear()
+            revealedFieldName = null
+            revealedValue = ""
+            showTotpCode = false
+            inspectorSheetOpen = false
+        }
+    }
 
     val addPanel: @Composable () -> Unit = {
         AddSecretPanel(
@@ -2003,7 +2102,76 @@ fun KeysteadClientApp(
             },
         )
     }
+    // Do not hold a vault action slot during background network I/O. Recheck the session,
+    // inventory and action gate before touching the vault or publishing any comparison.
+    val viewingSync = currentDestination == top.focess.keystead.client.ui.KeysteadDestination.SYNC
+    LaunchedEffect(session, serverAuthSession, serverAvailability, viewingSync) {
+        val current = session ?: return@LaunchedEffect
+        val authenticated = serverAuthSession ?: return@LaunchedEffect
+        if (viewingSync || !serverAvailability.isOnline) return@LaunchedEffect
+        val background = BackgroundSync()
+        fun available() = session === current && serverAuthSession === authenticated &&
+            !actionBusy(UiActionGroup.SYNC) && pendingSyncComparison == null && !quickAccess
+        delay(2_000)
+        while (true) {
+            if (!available()) {
+                delay(5_000)
+                continue
+            }
+            val previous = recordInventory
+            val cursor = previous?.let { it.remoteHistory.firstOrNull()?.serverSequence ?: 0L }
+            try {
+                val remote = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    val client = authenticated.client()
+                    background.changedRecords(cursor, { client.listPersonalRecordPage(it, 1) }, { client.listAllPersonalRecords() })
+                }
+                if (available() && previous === recordInventory) {
+                    syncCheckFailures = 0
+                    if (remote != null && (previous == null || remote != serverRecords)) {
+                        runAction(
+                            group = UiActionGroup.SYNC,
+                            isCurrent = { session === current && serverAuthSession === authenticated && previous === recordInventory },
+                            work = { compareRecordInventory(current, remote) },
+                            onSuccess = ::applyRecordInventory,
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: KeysteadAuthenticationException) {
+                if (serverAuthSession === authenticated) {
+                    serverAuthSession = null
+                    actionFeedbackState.error(strings.serverSessionExpired)
+                }
+                return@LaunchedEffect
+            } catch (_: Exception) {
+                if (available()) syncCheckFailures++
+            }
+            delay(if (syncCheckFailures > 0) 30_000 else 120_000)
+        }
+    }
+
+    fun refreshSyncRecords(manual: Boolean) {
+        val current = session ?: return
+        val authenticated = serverAuthSession ?: return
+        val client = authenticated.client()
+        runAction(
+            group = UiActionGroup.SYNC,
+            serverAction = true,
+            isCurrent = { session === current && serverAuthSession === authenticated },
+            work = { loadRecordInventory(current, client) },
+        ) { snapshot ->
+            applyRecordInventory(snapshot)
+            if (manual) status = strings.refreshRecordInventory
+        }
+    }
+
     val syncPanel: @Composable () -> Unit = {
+        LaunchedEffect(session, serverAuthSession, serverAvailability) {
+            if (serverAvailability.isOnline && session != null && serverAuthSession != null) {
+                refreshSyncRecords(manual = false)
+            }
+        }
         SyncPanel(
             busy = actionBusy(UiActionGroup.SYNC),
             vaultOpen = session != null,
@@ -2052,23 +2220,12 @@ fun KeysteadClientApp(
                 }
             },
             onPull = { prepareSyncComparison() },
-            onRefreshRecords = {
-                val current = session
-                val authenticated = serverAuthSession ?: return@SyncPanel
-                val client = authenticated.client()
-                runAction(
-                    group = UiActionGroup.SYNC,
-                    serverAction = true,
-                    isCurrent = { session === current && serverAuthSession === authenticated },
-                    work = { loadRecordInventory(current, client) },
-                ) { snapshot ->
-                    applyRecordInventory(snapshot)
-                    status = strings.refreshRecordInventory
-                }
-            },
+            onRefreshRecords = { refreshSyncRecords(manual = true) },
+            username = serverUsername,
+            onOpenAccount = { currentDestination = top.focess.keystead.client.ui.KeysteadDestination.ACCOUNT },
             conflictAssessment = conflictAssessment,
             recordInventory = recordInventory,
-            localRecordTitles = secrets.associate { it.id to it.title },
+            localRecordTitles = remember(secrets) { secrets.associate { it.id to it.title } },
             onPullAndRetry = { performPullAndRetry() },
             onDismissConflict = {
                 conflictAssessment = null
@@ -2140,7 +2297,201 @@ fun KeysteadClientApp(
             },
         )
     }
+    fun addSecretForSite(site: String? = null) {
+        clearSecretEditor()
+        selectedSecretId = null
+        inspectorSheetOpen = false
+        revealLifecycle.clear()
+        revealedValue = ""
+        revealedFieldName = null
+        showTotpCode = false
+        if (site != null) {
+            secretType = SecretType.LOGIN_PASSWORD
+            url = site
+            title = site.removePrefix("https://")
+            bringToFront()
+        }
+        currentDestination = top.focess.keystead.client.ui.KeysteadDestination.ADD
+    }
+
+    fun deviceUnlockModel() =
+        DeviceUnlockUiModel.derive(
+            descriptor = localUnlockDescriptor,
+            credentialLoaded = localUnlockCredential != null,
+            loadedPersistence = localUnlockCredentialManager.currentPersistence,
+            selectedMode = localUnlockStorageModel.selectedMode,
+            biometricAvailability = localUnlockStorageModel.biometricAvailability,
+            deviceLoginAvailable = deviceLoginAvailable,
+            providerId = localUnlockStorageModel.providerId,
+        )
+
+    var browserUnlockPending by remember { mutableStateOf(false) }
+
+    fun openWithDeviceKey(paired: BrowserBridge? = null) {
+        if (vaultDirectory.isBlank()) {
+            reportUnlockError(strings.vaultFileMustNotBeBlank)
+            return
+        }
+        if (localUnlockDescriptor == null) {
+            unlockError = unlockError ?: status.ifBlank { strings.deviceLoginNotConfigured }
+            return
+        }
+        if (actionBusy(UiActionGroup.VAULT)) return
+        unlockError = null
+        val requestedPath = Path.of(vaultDirectory)
+        if (paired != null) browserUnlockPending = true
+        runAction(
+            group = UiActionGroup.VAULT,
+            onError = { unlockError = it },
+            isCurrent = {
+                session == null && Path.of(vaultDirectory) == requestedPath &&
+                    (paired == null || browsers.authorized(paired))
+            },
+            onDiscard = { it.session.close() },
+            onFinally = { if (paired != null) browserUnlockPending = false },
+            work = {
+                localUnlockCredentialManager.useExistingOnce { credential ->
+                    val opened = LocalVaultSession.openWithLocalLogin(requestedPath, credential)
+                    try {
+                        val openedFingerprint = opened.fingerprintValue()
+                        check(paired == null || paired.vault == openedFingerprint) { strings.vaultLocked }
+                        OpenedVaultResult(
+                            session = opened,
+                            rememberedPath = vaultLocationSettings.rememberSuccessfulVault(requestedPath),
+                            fingerprint = openedFingerprint,
+                            snapshot = readVaultUiSnapshot(opened),
+                        )
+                    } catch (error: Exception) {
+                        opened.close()
+                        throw error
+                    }
+                }
+            },
+        ) { opened ->
+            session = opened.session
+            vaultDirectory = opened.rememberedPath.toString()
+            fingerprint = opened.fingerprint
+            masterPassword = ""
+            selectedSecretId = null
+            revealLifecycle.clear()
+            revealedFieldName = null
+            revealedValue = ""
+            clearSecretEditor()
+            status = strings.vaultOpen
+            applyVaultUiSnapshot(opened.snapshot)
+        }
+    }
+
+    fun openEditor(snapshot: SecretEditSnapshot) {
+        revealLifecycle.clear()
+        revealedFieldName = null
+        revealedValue = ""
+        val type = SecretType.valueOf(snapshot.type)
+        secretType = type
+        title = snapshot.title
+        username = snapshot.username
+        passwordDraft = PasswordDraftState(snapshot.password)
+        passwordBreachResult = PasswordBreachResult.NotChecked
+        passwordCheckToken = null
+        url = snapshot.url
+        category = snapshot.category.orEmpty()
+        provider = snapshot.provider.orEmpty()
+        software = snapshot.software.orEmpty()
+        account = snapshot.account.orEmpty()
+        expiry = snapshot.expiry.orEmpty()
+        structuredFields = snapshot.fields
+        editingSecretId = snapshot.id
+        status = strings.loadedSecretForEdit
+        currentDestination = top.focess.keystead.client.ui.KeysteadDestination.ADD
+        if (type == SecretType.LOGIN_PASSWORD && snapshot.password.isNotEmpty()) {
+            checkPasswordDraft()
+        }
+    }
+
+    fun editorOccupied() =
+        currentDestination == top.focess.keystead.client.ui.KeysteadDestination.ADD ||
+            editingSecretId != null || title.isNotEmpty() || username.isNotEmpty() ||
+            passwordDraft.value.isNotEmpty() || structuredFields.isNotEmpty() || url.isNotEmpty() ||
+            category.isNotEmpty() || provider.isNotEmpty() || software.isNotEmpty() ||
+            account.isNotEmpty() || expiry.isNotEmpty()
+
+    suspend fun browserRequest(active: BrowserBridge, request: BrowserRequest): BrowserReply {
+        if (!browsers.authorized(active) || vaultLockState.pending) return BrowserReply("locked")
+        val current = session
+        if (current == null) {
+            if (browserUnlockPending) return BrowserReply("unlocking")
+            val method = deviceUnlockModel().browserUnlockMethod(vaultDirectory == active.vaultPath)
+            if (request.action != "unlock") return BrowserReply("locked", unlockMethod = method)
+            if (actionBusy(UiActionGroup.VAULT)) return BrowserReply("busy")
+            if (method == "desktop") {
+                currentDestination = top.focess.keystead.client.ui.KeysteadDestination.SECRETS
+                bringToFront()
+                return BrowserReply("desktop")
+            }
+            // Let the browser poll while the OS prompt is open. Never hold the bridge thread waiting for a fingerprint.
+            openWithDeviceKey(active)
+            return BrowserReply(if (browserUnlockPending) "unlocking" else "locked")
+        }
+        if (fingerprint != active.vault || vaultDirectory != active.vaultPath) return BrowserReply("wrongVault")
+        if (actionBusy(UiActionGroup.VAULT)) return BrowserReply("busy")
+        when (request.action) {
+            "list", "unlock" -> {
+                val matches = secrets.filter(request::matches).map {
+                    BrowserAccount(it.id, it.title, it.username.orEmpty())
+                }
+                return BrowserReply("ok", accounts = matches)
+            }
+            "create" -> {
+                if (editorOccupied()) return BrowserReply("draft")
+                addSecretForSite(request.origin)
+                return BrowserReply("created")
+            }
+            "fill", "update" -> {
+                val updating = request.action == "update"
+                if (updating && editorOccupied()) return BrowserReply("draft")
+                val match = secrets.firstOrNull { it.id == request.id && request.matches(it) }
+                    ?: return BrowserReply("missing")
+                val result = CompletableDeferred<BrowserReply>()
+                runAction(
+                    group = UiActionGroup.VAULT,
+                    isCurrent = { session === current && browsers.authorized(active) },
+                    onFinally = { result.complete(BrowserReply("locked")) },
+                    work = { current.loginEditSnapshot(match.id, includePassword = !updating) },
+                ) { login ->
+                    if (BrowserExtension.site(login.url) == request.origin && login.username == match.username.orEmpty()) {
+                        when {
+                            !updating -> result.complete(BrowserReply("ok", username = login.username, password = login.password))
+                            editorOccupied() -> result.complete(BrowserReply("draft"))
+                            else -> {
+                                inspectorSheetOpen = false
+                                openEditor(login)
+                                bringToFront()
+                                result.complete(BrowserReply("editing"))
+                            }
+                        }
+                    } else result.complete(BrowserReply("missing"))
+                }
+                val reply = result.await()
+                if (session !== current || !browsers.authorized(active) || vaultLockState.pending) return BrowserReply("locked")
+                return reply
+            }
+            else -> return BrowserReply("unsupported")
+        }
+    }
+
+    LaunchedEffect(browsers) {
+        try {
+            browsers.restore(::browserRequest)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            actionFeedbackState.error(strings.browserFailure)
+        }
+    }
+
     val settingsPanel: @Composable () -> Unit = {
+        var extensionFolder by remember { mutableStateOf<Path?>(null) }
+        var preparingExtension by remember { mutableStateOf(false) }
         val vaultFileExists =
             runCatching {
                 val path = Path.of(vaultDirectory)
@@ -2170,6 +2521,77 @@ fun KeysteadClientApp(
             settingsScope = settingsScope,
             onSettingsScopeChange = onSettingsScopeChange,
             configFilePath = effectiveConfigPath,
+            pairingPending = browsers.pending != null,
+            browserDevices = browsers.devices.toMap(),
+            browserAvailable = browsers::available,
+            extensionFolder = extensionFolder?.toString(),
+            preparingExtension = preparingExtension,
+            onPrepareExtension = {
+                if (preparingExtension) return@SettingsPanel
+                preparingExtension = true
+                uiScope.launch {
+                    try {
+                        extensionFolder = withContext(Dispatchers.IO) {
+                            BrowserExtension.prepareFolder(defaultClientDirectory)
+                        }
+                    } catch (_: Exception) {
+                        actionFeedbackState.error(strings.browserFailure)
+                    } finally {
+                        preparingExtension = false
+                    }
+                }
+            },
+            onDismissExtension = { extensionFolder = null },
+            onCopySetupText = { text ->
+                try {
+                    clipboardTicket = clipboardLifecycle.copy(text, java.time.Instant.now())
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            onOpenBrowser = { target -> withContext(Dispatchers.IO) { target.openExtensions() } },
+            onOpenExtension = {
+                val folder = extensionFolder ?: return@SettingsPanel false
+                try {
+                    withContext(Dispatchers.IO) { BrowserExtension.showFolder(folder) }
+                    true
+                } catch (_: java.io.IOException) {
+                    false
+                } catch (_: UnsupportedOperationException) {
+                    false
+                }
+            },
+            onPairBrowser = {
+                val current = session ?: return@SettingsPanel
+                val path = vaultDirectory
+                try {
+                    val code = browsers.start(
+                        vault = fingerprint,
+                        path = path,
+                        current = { session === current && vaultDirectory == path && !vaultLockState.pending },
+                        onFailure = { actionFeedbackState.error(strings.browserFailure) },
+                        handle = ::browserRequest,
+                    )
+                    clipboardTicket = clipboardLifecycle.copy(code, java.time.Instant.now())
+                    status = strings.copiedToClipboard
+                } catch (_: Exception) {
+                    browsers.cancelPending()
+                    actionFeedbackState.error(strings.browserFailure)
+                }
+            },
+            onDisconnectBrowser = { id ->
+                uiScope.launch {
+                    try {
+                        browsers.revoke(id)
+                        status = strings.browserRevoked
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        actionFeedbackState.error(strings.browserRevokeFailed)
+                    }
+                }
+            },
             onDeleteVaultFile = {
                 destructiveGate.request(
                     DestructiveConfirmation.DeleteVaultFile(vaultDirectory),
@@ -2180,7 +2602,30 @@ fun KeysteadClientApp(
     val listPanel: @Composable (Modifier) -> Unit = { modifier ->
         SecretListPanel(
             secrets = visibleSecrets,
-            breachFindings = savedPasswordBreachFindings,
+            breachFindings = currentFindings.mapValues { it.value.count },
+            pendingBreachTitles = pendingBreachTitles,
+            health = health,
+            healthFilter = healthFilter,
+            onHealthFilter = { healthFilter = it },
+            onQuickAccess = { quickAccess = true },
+            shortcutReady = desktopController.shortcutReady,
+            savingBreaches = savingBreaches,
+            onAcknowledgeBreaches = {
+                if (!savingBreaches) {
+                    val keys = acknowledgedBreaches.orEmpty() + pendingBreaches.values
+                    savingBreaches = true
+                    uiScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { breachStore.save(keys) }
+                            acknowledgedBreaches = keys
+                        } catch (_: java.io.IOException) {
+                            actionFeedbackState.error(strings.breachNoticeSaveFailed)
+                        } finally {
+                            savingBreaches = false
+                        }
+                    }
+                }
+            },
             totalSecretCount = secrets.size,
             query = secretListQuery,
             onQueryTextChange = { filterText = it },
@@ -2211,12 +2656,7 @@ fun KeysteadClientApp(
                 totpCode = ""
                 inspectorSheetOpen = true
             },
-            onAddSecret = {
-                clearSecretEditor()
-                selectedSecretId = null
-                inspectorSheetOpen = false
-                currentDestination = top.focess.keystead.client.ui.KeysteadDestination.ADD
-            },
+            onAddSecret = { addSecretForSite() },
             modifier = modifier,
         )
     }
@@ -2263,16 +2703,23 @@ fun KeysteadClientApp(
             },
             onCopy = { fieldName ->
                 val selected = selectedSecret ?: return@InspectorPanel
-                val value =
-                    when {
-                        fieldName == "password" && revealedFieldName == fieldName -> revealedValue
-                        else -> {
-                            val field = selected.fields.firstOrNull { it.name == fieldName }
-                            if (field?.secret == false) field.value.orEmpty()
-                            else if (revealedFieldName == fieldName) revealedValue
-                            else ""
-                        }
+                if (selected.type == SecretType.LOGIN_PASSWORD.name && fieldName == "password") {
+                    val current = session ?: return@InspectorPanel
+                    runAction(
+                        group = UiActionGroup.VAULT,
+                        isCurrent = { session === current && selectedSecretId == selected.id },
+                        work = { current.revealPassword(selected.id) },
+                    ) { password ->
+                        clipboardTicket = clipboardLifecycle.copy(password, java.time.Instant.now())
+                        status = strings.copiedToClipboard
                     }
+                    return@InspectorPanel
+                }
+                val field = selected.fields.firstOrNull { it.name == fieldName }
+                val value =
+                    if (field?.secret == false) field.value.orEmpty()
+                    else if (revealedFieldName == fieldName) revealedValue
+                    else ""
                 value.takeIf { it.isNotEmpty() }?.let {
                     clipboardTicket = clipboardLifecycle.copy(it, java.time.Instant.now())
                     status = strings.copiedToClipboard
@@ -2310,29 +2757,7 @@ fun KeysteadClientApp(
                     },
                     work = { current.editSnapshot(selected.id) },
                 ) { snapshot ->
-                    revealLifecycle.clear()
-                    revealedFieldName = null
-                    revealedValue = ""
-                    val type = SecretType.valueOf(snapshot.type)
-                    secretType = type
-                    title = snapshot.title
-                    username = snapshot.username
-                    passwordDraft = PasswordDraftState(snapshot.password)
-                    passwordBreachResult = PasswordBreachResult.NotChecked
-                    passwordCheckToken = null
-                    url = snapshot.url
-                    category = snapshot.category.orEmpty()
-                    provider = snapshot.provider.orEmpty()
-                    software = snapshot.software.orEmpty()
-                    account = snapshot.account.orEmpty()
-                    expiry = snapshot.expiry.orEmpty()
-                    structuredFields = snapshot.fields
-                    editingSecretId = snapshot.id
-                    status = strings.loadedSecretForEdit
-                    currentDestination = top.focess.keystead.client.ui.KeysteadDestination.ADD
-                    if (type == SecretType.LOGIN_PASSWORD && snapshot.password.isNotEmpty()) {
-                        checkPasswordDraft()
-                    }
+                    openEditor(snapshot)
                 }
             },
             modifier = modifier,
@@ -2471,16 +2896,6 @@ fun KeysteadClientApp(
         )
     }
 
-    val deviceUnlockModel =
-        DeviceUnlockUiModel.derive(
-            descriptor = localUnlockDescriptor,
-            credentialLoaded = localUnlockCredential != null,
-            loadedPersistence = localUnlockCredentialManager.currentPersistence,
-            selectedMode = localUnlockStorageModel.selectedMode,
-            biometricAvailability = localUnlockStorageModel.biometricAvailability,
-            deviceLoginAvailable = deviceLoginAvailable,
-            providerId = localUnlockStorageModel.providerId,
-        )
     val restoreTargetAvailable =
         runCatching {
             serverRestoreTarget.isNotBlank() &&
@@ -2724,6 +3139,37 @@ fun KeysteadClientApp(
         )
     }
     CompositionLocalProvider(LocalStrings provides locale.strings) {
+        val quickSession = session
+        if (quickAccess && quickSession != null && !vaultLockState.pending) {
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { quickAccess = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                top.focess.keystead.client.ui.QuickAccessContent(
+                    logins = secrets,
+                    busy = actionBusy(UiActionGroup.VAULT),
+                    onCopy = { row, copyUsername ->
+                        if (quickAccess && session === quickSession && !actionBusy(UiActionGroup.VAULT)) {
+                            runAction(
+                                group = UiActionGroup.VAULT,
+                                isCurrent = { session === quickSession && quickAccess && row in secrets },
+                                work = {
+                                    if (copyUsername) quickSession.revealUsername(row.id)
+                                    else quickSession.revealPassword(row.id)
+                                },
+                            ) { value ->
+                                if (value.isNotEmpty()) {
+                                    clipboardTicket = clipboardLifecycle.copy(value, java.time.Instant.now())
+                                    quickAccess = false
+                                    status = strings.copiedToClipboard
+                                }
+                            }
+                        }
+                    },
+                    onDismiss = { quickAccess = false },
+                )
+            }
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val layoutMode = KeysteadWindowMetrics.modeForWidth(maxWidth.value)
         top.focess.keystead.client.ui.KeysteadAppShell(
@@ -2755,6 +3201,11 @@ fun KeysteadClientApp(
             },
             serverAvailability = serverAvailability,
             feedback = actionFeedbackState.current,
+            syncNotice = when {
+                viewingSync || serverAuthSession == null || !serverAvailability.isOnline -> null
+                syncCheckFailures >= 3 -> strings.syncRetry
+                else -> recordInventory?.attention(strings)
+            },
             onDismissFeedback = actionFeedbackState::dismiss,
             layoutMode = layoutMode,
             inspectorSheetVisible = inspectorSheetOpen && selectedSecret != null,
@@ -2807,7 +3258,7 @@ fun KeysteadClientApp(
                     vaultDirectory = vaultDirectory,
                     masterPassword = masterPassword,
                     errorMessage = unlockError,
-                    deviceUnlock = deviceUnlockModel,
+                    deviceUnlock = deviceUnlockModel(),
                     onVaultDirectoryChange = {
                         vaultDirectory = it
                         unlockError = null
@@ -2872,59 +3323,7 @@ fun KeysteadClientApp(
                             }
                         }
                     },
-                    onOpenWithDeviceKey = {
-                        if (vaultDirectory.isBlank()) {
-                            reportUnlockError(strings.vaultFileMustNotBeBlank)
-                            return@UnlockScreen
-                        }
-                        if (localUnlockDescriptor == null) {
-                            unlockError =
-                                unlockError
-                                    ?: status.ifBlank { strings.deviceLoginNotConfigured }
-                            return@UnlockScreen
-                        }
-                        unlockError = null
-                        val requestedPath = Path.of(vaultDirectory)
-                        runAction(
-                            group = UiActionGroup.VAULT,
-                            onError = { unlockError = it },
-                            isCurrent = { Path.of(vaultDirectory) == requestedPath },
-                            onDiscard = { it.session.close() },
-                            work = {
-                                localUnlockCredentialManager.useExistingOnce { credential ->
-                                    val opened = LocalVaultSession.openWithLocalLogin(
-                                        requestedPath,
-                                        credential,
-                                    )
-                                    try {
-                                        OpenedVaultResult(
-                                            session = opened,
-                                            rememberedPath =
-                                                vaultLocationSettings.rememberSuccessfulVault(requestedPath),
-                                            fingerprint = opened.fingerprintValue(),
-                                            snapshot = readVaultUiSnapshot(opened),
-                                        )
-                                    } catch (error: Exception) {
-                                        opened.close()
-                                        throw error
-                                    }
-                                }
-                            },
-                        ) { opened ->
-                                    session?.close()
-                                    session = opened.session
-                                    vaultDirectory = opened.rememberedPath.toString()
-                                    fingerprint = opened.fingerprint
-                                    masterPassword = ""
-                                    selectedSecretId = null
-                                    revealLifecycle.clear()
-                                    revealedFieldName = null
-                                    revealedValue = ""
-                                    clearSecretEditor()
-                                    status = strings.vaultOpen
-                                    applyVaultUiSnapshot(opened.snapshot)
-                        }
-                    },
+                    onOpenWithDeviceKey = { openWithDeviceKey() },
                 )
             },
         )
@@ -2968,11 +3367,6 @@ fun KeysteadClientApp(
             items = pendingComparison,
             accept = syncAccept,
             onAcceptChange = { id, value -> syncAccept[id] = value },
-            onAcceptAll = {
-                val all = pendingComparison
-                all.forEach { syncAccept[it.secretId] = true }
-                performAcceptSync(all)
-            },
             onAcceptSelected = {
                 performAcceptSync(pendingComparison.filter { syncAccept[it.secretId] == true })
             },

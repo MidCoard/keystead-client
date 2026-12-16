@@ -1,11 +1,23 @@
 package top.focess.keystead.client.ui
 
 import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import top.focess.keystead.client.i18n.EnStrings
 import top.focess.keystead.client.i18n.ZhStrings
 
 class SyncComparisonLocalizationTest {
+    @Test
+    fun masksLoginPasswordsNotesAndUnknownFieldsByDefault() {
+        assertTrue(privateSyncField("LOGIN_PASSWORD", "password", false))
+        assertTrue(privateSyncField("SECURE_NOTE", "body", false))
+        assertTrue(privateSyncField("FUTURE_TYPE", "username", false))
+        assertTrue(privateSyncField("GENERIC", "deleted", false))
+        assertFalse(privateSyncField("LOGIN_PASSWORD", "username", false))
+        assertFalse(privateSyncField("LOGIN_PASSWORD", "deleted", true))
+    }
+
     @Test
     fun knownSecretTypesFollowTheSelectedLanguage() {
         assertEquals("登录密码", syncComparisonTypeLabel("LOGIN_PASSWORD", ZhStrings))

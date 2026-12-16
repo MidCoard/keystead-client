@@ -8,18 +8,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import java.awt.EventQueue
 import java.awt.Font
 import java.awt.GraphicsEnvironment
-import java.awt.Image
 import java.awt.MenuItem
 import java.awt.PopupMenu
 import java.awt.SystemTray
 import java.awt.Toolkit
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.awt.image.BufferedImage
 import top.focess.keystead.client.i18n.Strings
 
 /** Native Windows menus need their own font; Compose's text fallback does not apply. */
 @Composable
 internal fun WindowsTray(
-    image: Image,
+    image: BufferedImage,
+    vaultOpen: Boolean,
     strings: Strings,
     onOpen: () -> Unit,
     onLock: () -> Unit,
@@ -33,15 +36,15 @@ internal fun WindowsTray(
     }
     DisposableEffect(tray) {
         onTrayEventThread {
-            tray.update(strings)
+            tray.update(strings, vaultOpen)
             SystemTray.getSystemTray().add(tray.icon)
         }
         onDispose { onTrayEventThread { SystemTray.getSystemTray().remove(tray.icon) } }
     }
-    SideEffect { onTrayEventThread { tray.update(strings) } }
+    SideEffect { onTrayEventThread { tray.update(strings, vaultOpen) } }
 }
 
-private class WindowsTrayMenu(image: Image, onOpen: () -> Unit, onLock: () -> Unit, onQuit: () -> Unit) {
+private class WindowsTrayMenu(image: BufferedImage, onOpen: () -> Unit, onLock: () -> Unit, onQuit: () -> Unit) {
     private val open = MenuItem().apply { addActionListener { onOpen() } }
     private val lock = MenuItem().apply { addActionListener { onLock() } }
     private val quit = MenuItem().apply { addActionListener { onQuit() } }
@@ -51,13 +54,24 @@ private class WindowsTrayMenu(image: Image, onOpen: () -> Unit, onLock: () -> Un
         addSeparator()
         add(quit)
     }
-    val icon = TrayIcon(image, "Keystead", menu).apply {
+    private val trayImage = KeysteadBrand.trayImage(image, SystemTray.getSystemTray().trayIconSize)
+    val icon = TrayIcon(trayImage, "Keystead", menu).apply {
         isImageAutoSize = true
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(event: MouseEvent) {
+                if (event.button == MouseEvent.BUTTON1 && event.clickCount == 1) onOpen()
+            }
+        })
+        // Windows also sends an action event for keyboard activation.
         addActionListener { onOpen() }
     }
     private var labels: List<String>? = null
 
-    fun update(strings: Strings) {
+    fun update(strings: Strings, vaultOpen: Boolean) {
+        val state = if (vaultOpen) strings.vaultOpen else strings.vaultLocked
+        val tooltip = "${strings.appTitle} — $state"
+        if (icon.toolTip != tooltip) icon.toolTip = tooltip
+        if (lock.isEnabled != vaultOpen) lock.isEnabled = vaultOpen
         val updatedLabels = listOf(strings.openApplication, strings.lock, strings.quit)
         if (labels == updatedLabels) return
         labels = updatedLabels
@@ -67,13 +81,13 @@ private class WindowsTrayMenu(image: Image, onOpen: () -> Unit, onLock: () -> Un
             item.font = font
             item.label = label
         }
-        icon.toolTip = strings.appTitle
     }
 }
 
 internal fun windowsTrayFont(text: String): Font {
     val systemFont = Toolkit.getDefaultToolkit().getDesktopProperty("win.menu.font") as? Font
         ?: Font(Font.DIALOG, Font.PLAIN, 12)
+    if (text.all { it.code < 128 } && systemFont.canDisplayUpTo(text) == -1) return systemFont
     val families = GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
     // Prefer a physical CJK font: native AWT menus cannot rely on Compose/Skia fallback.
     val candidates = listOf("Microsoft YaHei UI", "Microsoft YaHei", "SimSun")

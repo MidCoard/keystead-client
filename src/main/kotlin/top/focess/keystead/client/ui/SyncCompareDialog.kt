@@ -5,8 +5,29 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
+import top.focess.keystead.client.InspectorSecretValue
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -14,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.focess.keystead.client.PersonalVaultRecord
@@ -71,108 +91,137 @@ internal fun syncComparisonFieldValue(
     return value.ifBlank { "—" }
 }
 
+internal fun privateSyncField(type: String, name: String, deletion: Boolean): Boolean =
+    when {
+        name == "title" -> false
+        deletion && name == "deleted" -> false
+        type == SecretType.LOGIN_PASSWORD.name && name in setOf("url", "username") -> false
+        else -> true
+    }
+
 @Composable
 internal fun SyncCompareDialog(
     items: List<SyncComparisonItem>,
     accept: Map<String, Boolean>,
     onAcceptChange: (String, Boolean) -> Unit,
-    onAcceptAll: () -> Unit,
     onAcceptSelected: () -> Unit,
     onCancel: () -> Unit,
     strings: Strings,
 ) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text(strings.compareSyncTitle) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (items.isEmpty()) {
-                    Text(strings.compareSyncEmpty)
-                }
-                items.forEach { item ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
-                            verticalAlignment = Alignment.Top,
+    val count = items.count { accept[it.secretId] == true }
+    val scroll = rememberLazyListState()
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth().heightIn(max = 620.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(strings.compareSyncTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    if (items.isEmpty()) strings.compareSyncEmpty else strings.syncReviewHint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (items.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            val select = count != items.size
+                            items.forEach { onAcceptChange(it.secretId, select) }
+                        }) { Text(if (count == items.size) strings.clearRecordSelection else strings.selectAllRecords) }
+                        Spacer(Modifier.weight(1f))
+                        Text("$count / ${items.size}", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Box(Modifier.weight(1f, fill = false)) {
+                        LazyColumn(
+                            state = scroll,
+                            modifier = Modifier.fillMaxWidth().padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Checkbox(
-                                checked = accept[item.secretId] ?: false,
-                                onCheckedChange = { onAcceptChange(item.secretId, it) },
-                            )
-                            Column(
-                                modifier = Modifier.padding(start = 4.dp).fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    "${item.title}  [${syncComparisonTypeLabel(item.secretType, strings)}]",
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.bodySmall,
+                            items(items, key = { it.secretId }) { item ->
+                                ComparisonCard(
+                                    item, accept[item.secretId] == true,
+                                    { onAcceptChange(item.secretId, it) }, strings,
                                 )
-                                item.fields.forEach { f ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            strings.secretFieldLabel(f.name),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            syncComparisonFieldValue(f.name, f.local, item.serverRecord.deleted(), strings),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color =
-                                                if (f.changed) {
-                                                    MaterialTheme.colorScheme.error
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                            modifier = Modifier.weight(1.2f),
-                                        )
-                                        Text("→", style = MaterialTheme.typography.labelSmall)
-                                        Text(
-                                            syncComparisonFieldValue(f.name, f.server, item.serverRecord.deleted(), strings),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color =
-                                                if (f.changed) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                            modifier = Modifier.weight(1.2f),
-                                        )
-                                    }
-                                }
                             }
+                        }
+                        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onCancel) { Text(strings.cancel) }
+                    Spacer(Modifier.width(10.dp))
+                    if (items.isNotEmpty()) {
+                        Button(onClick = onAcceptSelected, enabled = count > 0) {
+                            Text("${strings.compareAcceptSelected} ($count)")
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onAcceptSelected) {
-                Text(strings.compareAcceptSelected)
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                androidx.compose.material3.TextButton(onClick = onAcceptAll) {
-                    Text(strings.compareAcceptAll)
+        }
+    }
+}
+
+@Composable
+private fun ComparisonCard(item: SyncComparisonItem, selected: Boolean, onSelect: (Boolean) -> Unit, strings: Strings) {
+    val colors = MaterialTheme.colorScheme
+    val deleted = item.serverRecord.deleted()
+    val privateFields = item.fields.any { privateSyncField(item.secretType, it.name, deleted) }
+    var reveal by remember(item.secretId) { mutableStateOf(false) }
+    LaunchedEffect(reveal) {
+        if (reveal) {
+            delay(30_000)
+            reveal = false
+        }
+    }
+    Surface(
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.36f) else colors.surfaceVariant.copy(alpha = 0.5f),
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(selected, onSelect)
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, fontWeight = FontWeight.SemiBold)
+                    val status = if (deleted) strings.syncDelete else strings.recordComparisonStatus(item.status)
+                    Text(
+                        "${syncComparisonTypeLabel(item.secretType, strings)} · $status",
+                        color = if (deleted) colors.error else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
-                androidx.compose.material3.TextButton(onClick = onCancel) {
-                    Text(strings.cancel)
+                if (privateFields) TextButton(onClick = { reveal = !reveal }) {
+                    Text(if (reveal) strings.hide else strings.reveal)
                 }
             }
-        },
-    )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(strings.syncField, Modifier.weight(0.7f), style = MaterialTheme.typography.labelMedium)
+                Text(strings.localBadge, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Text(strings.serverBadge, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            }
+            HorizontalDivider()
+            for (field in item.fields.sortedByDescending { it.changed }) {
+                val masked = !reveal && privateSyncField(item.secretType, field.name, deleted)
+                fun display(value: String): String =
+                    if (masked && value.isNotEmpty()) InspectorSecretValue.MASKED
+                    else syncComparisonFieldValue(field.name, value, deleted, strings)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        strings.secretFieldLabel(field.name),
+                        modifier = Modifier.weight(0.7f),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (field.changed) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    Text(display(field.local), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        display(field.server),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (field.changed) colors.primary else colors.onSurfaceVariant,
+                        fontWeight = if (field.changed) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
 }

@@ -44,5 +44,7 @@ object SecretListFilter {
             secret.provider,
             secret.software,
             secret.account,
-        )
+            secret.username,
+            secret.url,
+        ) + secret.tags + secret.labels
 }

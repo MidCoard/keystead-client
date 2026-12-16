@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,28 +64,15 @@ internal fun AccountPanel(
     val serverReady = SyncFormModel.canUseServer(authenticated, serverAvailable)
 
     DestinationCard {
-        SectionHeader(strings.destinationLabel(KeysteadDestination.ACCOUNT))
+        DestinationHeading(KeysteadDestination.ACCOUNT)
         ActionProgress(busy)
-        ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
+        if (!serverAvailable) ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
 
         if (!authenticated) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                AccountAuthPresentation.modes.forEach { mode ->
-                    KeysteadChoiceChip(
-                        selected = authState.mode == mode,
-                        onClick = { onAuthModeChange(mode) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            when (mode) {
-                                AccountAuthMode.SIGN_IN -> strings.signIn
-                                AccountAuthMode.CREATE_ACCOUNT -> strings.createAccount
-                            },
-                        )
-                    }
+            ChoiceBar(AccountAuthPresentation.modes, authState.mode, onAuthModeChange) {
+                when (it) {
+                    AccountAuthMode.SIGN_IN -> strings.signIn
+                    AccountAuthMode.CREATE_ACCOUNT -> strings.createAccount
                 }
             }
             Text(
@@ -131,7 +120,7 @@ internal fun AccountPanel(
                 keyboardOptions = SubmitKeyboardOptions,
                 keyboardActions =
                     submitKeyboardActions(
-                        submitReady && authState.mode == AccountAuthMode.SIGN_IN,
+                        submitReady && !busy && authState.mode == AccountAuthMode.SIGN_IN,
                         onLogin,
                     ),
                 modifier = Modifier.fillMaxWidth(),
@@ -146,7 +135,7 @@ internal fun AccountPanel(
                     singleLine = true,
                     isError = passwordConfirmation.isNotEmpty() && password != passwordConfirmation,
                     keyboardOptions = SubmitKeyboardOptions,
-                    keyboardActions = submitKeyboardActions(submitReady, onCreateAccount),
+                    keyboardActions = submitKeyboardActions(submitReady && !busy, onCreateAccount),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -180,7 +169,6 @@ internal fun AccountPanel(
                 )
             }
         } else if (AccountAuthPresentation.showSessionManagement(authenticated)) {
-            GroupLabel(strings.groupServerSignIn)
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -205,14 +193,19 @@ internal fun AccountPanel(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onRefresh, enabled = serverReady && !busy, modifier = Modifier.weight(1f)) {
+                Button(onClick = onRefresh, enabled = serverReady && !busy, modifier = Modifier.weight(1f)) {
                     Text(strings.refreshSession)
                 }
                 OutlinedButton(onClick = onLogout, enabled = !busy, modifier = Modifier.weight(1f)) {
                     Text(strings.signOut)
                 }
             }
-            OutlinedButton(onClick = onLogoutAll, enabled = serverReady && !busy, modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider()
+            OutlinedButton(
+                onClick = onLogoutAll,
+                enabled = serverReady && !busy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
                 Text(strings.signOutEverywhere)
             }
         }

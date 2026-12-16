@@ -17,6 +17,12 @@ jobs:
           java-version: '25'
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test browser extension
+        working-directory: keystead-client
+        run: node --test src/test/browser/*.cjs
       - run: xvfb-run --auto-servernum ./gradlew test --no-daemon --rerun-tasks
         working-directory: keystead-client
       - run: git diff --check

@@ -1,6 +1,12 @@
 package top.focess.keystead.client.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -15,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,14 +44,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +155,7 @@ internal fun KeysteadAppShell(
     recoveryContent: @Composable () -> Unit,
     settingsContent: @Composable () -> Unit,
     unlockContent: @Composable () -> Unit,
+    syncNotice: String? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -169,18 +178,20 @@ internal fun KeysteadAppShell(
                         KeysteadRailPresentation.usesUnlockContent(vaultOpen, destination) ->
                             unlockContent()
                         destination == KeysteadDestination.RECOVERY ->
-                            CenteredScrollContent(maxWidth = 640.dp) { recoveryContent() }
+                            CenteredScrollContent(maxWidth = 720.dp) { recoveryContent() }
                         destination == KeysteadDestination.DEVICE_ACCESS ->
                             CenteredScrollContent(maxWidth = 640.dp) { deviceAccessContent() }
                         destination == KeysteadDestination.ACCOUNT ->
-                            CenteredScrollContent(maxWidth = 560.dp) { accountContent() }
+                            CenteredScrollContent(maxWidth = 640.dp) { accountContent() }
                         destination == KeysteadDestination.SETTINGS ->
-                            CenteredScrollContent(maxWidth = 560.dp) { settingsContent() }
+                            CenteredScrollContent(maxWidth = 816.dp) { settingsContent() }
                         !vaultOpen -> unlockContent()
                         destination == KeysteadDestination.BACKUP ->
-                            CenteredScrollContent(maxWidth = 560.dp) { backupContent() }
+                            CenteredScrollContent(maxWidth = 640.dp) { backupContent() }
                         destination == KeysteadDestination.SYNC ->
-                            CenteredScrollContent(maxWidth = 1100.dp) { syncContent() }
+                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.TopCenter) {
+                                syncContent()
+                            }
                         destination == KeysteadDestination.SECRETS ->
                             SecretsArea(
                                 layoutMode = layoutMode,
@@ -192,12 +203,14 @@ internal fun KeysteadAppShell(
                         destination == KeysteadDestination.ADD ->
                             CenteredScrollContent(maxWidth = 720.dp) { addContent() }
                         destination == KeysteadDestination.SHARE ->
-                            CenteredScrollContent(maxWidth = 640.dp) { shareContent() }
+                            CenteredScrollContent(maxWidth = 680.dp) { shareContent() }
                     }
                 }
             }
         }
-        StableStatusBar(vaultOpen = vaultOpen, serverAvailability = serverAvailability)
+        StableStatusBar(vaultOpen, serverAvailability, syncNotice) {
+            onDestinationChange(KeysteadDestination.SYNC)
+        }
     }
 }
 
@@ -223,28 +236,19 @@ private fun KeysteadRail(
         color = if (isSystemInDarkTheme()) RailBackgroundDark else RailBackground,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(64.dp),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(modifier = Modifier.size(38.dp)) {
-                    Image(
-                        painter = brandIcon,
-                        contentDescription = "Keystead",
-                        modifier = Modifier.size(34.dp).align(Alignment.Center),
-                    )
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(10.dp)
-                                .align(Alignment.BottomEnd)
-                                .offset(x = 1.dp, y = 1.dp)
-                                .background(
-                                    if (vaultOpen) VaultOpenAccent else VaultLockedAccent,
-                                    CircleShape,
-                                )
-                    )
-                }
+                Image(brandIcon, contentDescription = null, modifier = Modifier.size(38.dp))
+                Text(
+                    strings.appTitle,
+                    color = RailContent,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -252,17 +256,16 @@ private fun KeysteadRail(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .padding(end = 12.dp)
                             .verticalScroll(railScrollState),
                 ) {
                     KeysteadZone.entries.filterNot { it == KeysteadZone.INTERNAL }.forEach { zone ->
                         if (zone != KeysteadZone.LOCAL_VAULT) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(4.dp))
                             HorizontalDivider(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                color = RailContentMuted.copy(alpha = 0.82f),
+                                color = RailContentMuted.copy(alpha = 0.32f),
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(4.dp))
                         }
                         RailZoneHeader(
                             label = strings.destinationZoneLabel(zone),
@@ -279,17 +282,16 @@ private fun KeysteadRail(
                                 it == KeysteadDestination.DEVICE_ACCESS && !vaultOpen
                             }
                             .forEach { dest ->
-                            RailDestinationItem(
-                                selected =
-                                    destination == dest &&
-                                        KeysteadRailPresentation.destinationEnabled(vaultOpen, dest),
-                                enabled =
-                                    KeysteadRailPresentation.destinationEnabled(vaultOpen, dest),
-                                icon = destinationIcon(dest),
-                                label = strings.destinationLabel(dest),
-                                onClick = { onDestinationChange(dest) },
-                            )
-                        }
+                                val enabled = KeysteadRailPresentation.destinationEnabled(vaultOpen, dest)
+                                RailDestinationItem(
+                                    selected = enabled && (destination == dest ||
+                                        destination == KeysteadDestination.ADD && dest == KeysteadDestination.SECRETS),
+                                    enabled = enabled,
+                                    icon = destinationIcon(dest),
+                                    label = strings.destinationLabel(dest),
+                                    onClick = { onDestinationChange(dest) },
+                                )
+                            }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
@@ -301,10 +303,12 @@ private fun KeysteadRail(
 
             HorizontalDivider(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                color = RailContentMuted.copy(alpha = 0.82f),
+                color = RailContentMuted.copy(alpha = 0.32f),
             )
+            Spacer(Modifier.height(6.dp))
             RailDestinationItem(
                 selected = false,
+                action = true,
                 enabled = vaultOpen,
                 icon = Icons.Default.Lock,
                 label = strings.lock,
@@ -321,7 +325,7 @@ private fun RailZoneHeader(
     availability: ServerAvailability?,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -356,61 +360,72 @@ private fun RailDestinationItem(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    action: Boolean = false,
 ) {
-    val contentColor =
-        when {
-            !enabled -> RailContentMuted.copy(alpha = 0.68f)
-            selected -> VaultOpenAccent
-            else -> RailContent
-        }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 2.dp),
-        shape = MaterialTheme.shapes.small,
-        color =
-            if (selected) {
-                VaultOpenAccent.copy(alpha = 0.14f)
-            } else {
-                Color.Transparent
-            },
-        contentColor = contentColor,
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val contentColor = when {
+        !enabled -> RailContentMuted.copy(alpha = 0.72f)
+        selected -> VaultOpenAccent
+        else -> RailContent
+    }
+    val background = when {
+        selected -> VaultOpenAccent.copy(alpha = if (hovered) 0.21f else 0.14f)
+        enabled && (hovered || focused) -> RailContent.copy(alpha = 0.09f)
+        else -> Color.Transparent
+    }
+    val shape = MaterialTheme.shapes.small
+    val input = if (action) {
+        Modifier.clickable(
+            interactionSource = interactions,
+            indication = null,
+            role = Role.Button,
+            enabled = enabled,
+            onClick = onClick,
+        )
+    } else {
+        Modifier.selectable(
+            selected = selected,
+            interactionSource = interactions,
+            indication = null,
+            role = Role.Tab,
+            enabled = enabled,
+            onClick = onClick,
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .clip(shape)
+            .background(background)
+            .then(if (focused) Modifier.border(1.dp, RailContentMuted, shape) else Modifier)
+            .then(input)
+            .heightIn(min = 42.dp)
+            .padding(start = 4.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            Box(
-                Modifier
-                    .width(3.dp)
-                    .height(26.dp)
-                    .background(
-                        if (selected) VaultOpenAccent else Color.Transparent,
-                        CircleShape,
-                    )
-            )
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(21.dp),
-                tint = contentColor,
-            )
-            Text(
-                label,
-                modifier = Modifier.weight(1f),
-                color = contentColor,
-                fontSize = KeysteadRailPresentation.labelFontSizeSp.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Box(
+            Modifier.width(3.dp).height(20.dp)
+                .background(if (selected) VaultOpenAccent else Color.Transparent, CircleShape)
+        )
+        Spacer(Modifier.width(9.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = contentColor)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            color = contentColor,
+            fontSize = KeysteadRailPresentation.labelFontSizeSp.sp,
+            lineHeight = 20.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-private fun destinationIcon(dest: KeysteadDestination) =
+internal fun destinationIcon(dest: KeysteadDestination) =
     when (dest) {
         KeysteadDestination.SECRETS -> KeyIcon
         KeysteadDestination.ADD -> Icons.Default.Add
@@ -467,17 +482,22 @@ private fun CenteredScrollContent(maxWidth: Dp, content: @Composable () -> Unit)
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val scroll = rememberScrollState()
         val contentWidth =
             CenteredContentPresentation.widthDp(this.maxWidth.value, maxWidth.value).dp
         Column(
             modifier =
                 Modifier.width(contentWidth).fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             content()
         }
+        VerticalScrollbar(
+            adapter = rememberScrollbarAdapter(scroll),
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 8.dp, horizontal = 4.dp),
+        )
     }
 }
 
@@ -566,6 +586,8 @@ internal fun ActionFeedbackBanner(
 private fun StableStatusBar(
     vaultOpen: Boolean,
     serverAvailability: ServerAvailability,
+    syncNotice: String?,
+    onOpenSync: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val serverLabel =
@@ -600,6 +622,17 @@ private fun StableStatusBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.weight(1f))
+            if (vaultOpen && syncNotice != null) {
+                Row(
+                    Modifier.clickable(onClick = onOpenSync).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(SyncIcon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(syncNotice, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             Box(Modifier.size(8.dp).background(serverColor, CircleShape))
             Text(
                 serverLabel,

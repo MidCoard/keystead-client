@@ -478,6 +478,14 @@ class LocalVaultSession private constructor(
     internal fun currentPersonalRecords(): List<EncryptedSyncRecord> =
         handle.exportRecordsSince(0)
 
+    internal fun previewRecordTitle(record: EncryptedSyncRecord): String? {
+        var title: String? = null
+        handle.previewSyncRecord(record) { preview ->
+            if (preview is SyncRecordPreview.Active) title = preview.metadata().title()
+        }
+        return title
+    }
+
     fun previewSyncRecordFields(record: EncryptedSyncRecord): Map<String, String>? {
         var captured: Map<String, String>? = null
         try {
@@ -691,7 +699,7 @@ class LocalVaultSession private constructor(
         )
     }
 
-    private fun loginEditSnapshot(secretId: String): SecretEditSnapshot {
+    internal fun loginEditSnapshot(secretId: String, includePassword: Boolean = true): SecretEditSnapshot {
         var title = ""
         var username = ""
         var password = ""
@@ -711,7 +719,7 @@ class LocalVaultSession private constructor(
             expiry = metadata.profile().attributes()["expiry"]
             url = view.url().orElse("")
             view.withUsername { username = String(it) }
-            view.withPassword { password = String(it) }
+            if (includePassword) view.withPassword { password = String(it) }
         }
         return SecretEditSnapshot(
             id = secretId,

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+<header><img src="keystead-icon.png" alt="" width="32" height="32">Keystead</header>
+<section id="device" hidden>
+  <div id="details">
+    <strong id="paired"></strong>
+    <span id="device-id"></span>
+  </div>
+  <button id="unpair" type="button"></button>
+</section>
+<div id="confirm" hidden>
+  <span id="question"></span>
+  <button id="cancel" type="button"></button>
+  <button id="remove" type="button"></button>
+</div>
+<form autocomplete="off" hidden>
+  <input id="code" type="password" autocomplete="off" spellcheck="false" required>
+  <button id="pair" type="submit"></button>
+</form>
+<p id="status" role="status"></p>
+<button id="retry" type="button" hidden></button>
+<script src="popup.js"></script>
+</html>

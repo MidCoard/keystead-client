@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +32,8 @@ import top.focess.keystead.client.ServerShareSummary
 import top.focess.keystead.client.ShareExchange
 import top.focess.keystead.client.i18n.LocalStrings
 import top.focess.keystead.share.ShareContents
+
+private enum class ShareTab { CREATE, OPEN, MANAGE }
 
 @Composable
 internal fun SharePanel(
@@ -81,195 +82,175 @@ internal fun SharePanel(
             redeemCode,
             redeemPassphrase,
         )
+    var tab by remember(authenticated) {
+        mutableStateOf(if (!authenticated || redeemedContents != null) ShareTab.OPEN else ShareTab.CREATE)
+    }
     DestinationCard {
-        SectionHeader(strings.shareTitle)
+        DestinationHeading(KeysteadDestination.SHARE)
         ActionProgress(busy)
-        ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
-        if (!authenticated) {
+        if (!serverAvailable) ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
+        if (authenticated) {
+            ChoiceBar(ShareTab.entries, tab, { tab = it }) {
+                when (it) {
+                    ShareTab.CREATE -> strings.shareCreate
+                    ShareTab.OPEN -> strings.shareOpen
+                    ShareTab.MANAGE -> strings.shareManage
+                }
+            }
+        } else {
             Text(
                 strings.shareNotSignedInHelp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
-
-        CapabilityGroupLabel(
-            strings.groupMintShare,
-            strings.loginRequired,
-            serverAvailable && authenticated,
-        )
-        OutlinedTextField(
-            title,
-            onTitleChange,
-            label = { Text(strings.fieldTitle) },
-            enabled = authenticated,
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            payload,
-            onPayloadChange,
-            label = { Text(strings.payloadLabel) },
-            enabled = authenticated,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            passphrase,
-            onPassphraseChange,
-            label = { Text(strings.tempPassphraseLabel) },
-            enabled = authenticated,
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            isError = passphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(passphrase),
-            supportingText = {
-                if (passphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(passphrase)) {
-                    Text(strings.passphrasePolicyHint)
-                }
-            },
-            keyboardOptions = SubmitKeyboardOptions,
-            keyboardActions = submitKeyboardActions(mintReady, onMint),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            strings.expires,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            ShareExchange.ShareTtl.entries.forEach { option ->
-                KeysteadChoiceChip(
-                    selected = ttl == option,
-                    onClick = { onTtlChange(option) },
-                    label = { Text(strings.shareTtlLabel(option)) },
-                    enabled = authenticated,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Switch(checked = burnAfterReading, onCheckedChange = onBurnChange, enabled = authenticated)
-            Text(strings.burnAfterReading, style = MaterialTheme.typography.bodyMedium)
-        }
-        Button(onClick = onMint, enabled = mintReady && !busy, modifier = Modifier.fillMaxWidth()) {
-            Text(strings.mintShare)
-        }
-        mintedShare?.let { minted ->
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.medium,
+        if (tab == ShareTab.CREATE && authenticated) {
+            OutlinedTextField(
+                title,
+                onTitleChange,
+                label = { Text(strings.fieldTitle) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                payload,
+                onPayloadChange,
+                label = { Text(strings.payloadLabel) },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                passphrase,
+                onPassphraseChange,
+                label = { Text(strings.tempPassphraseLabel) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                isError = passphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(passphrase),
+                supportingText = { Text(strings.passphrasePolicyHint) },
+                keyboardOptions = SubmitKeyboardOptions,
+                keyboardActions = submitKeyboardActions(mintReady && !busy, onMint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                strings.expires,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            ChoiceBar(ShareExchange.ShareTtl.entries, ttl, onTtlChange) { strings.shareTtlLabel(it) }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(strings.shareReady, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        strings.shareCode(minted.code),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        strings.shareExpires(formatInstant(minted.expiresAt)),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        if (burnAfterReading) strings.shareOutOfBandOnce else strings.shareOutOfBand,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { onCopyCode(minted.code) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(strings.copyCode)
+                Switch(checked = burnAfterReading, onCheckedChange = onBurnChange, enabled = authenticated)
+                Text(strings.burnAfterReading, style = MaterialTheme.typography.bodyMedium)
+            }
+            Button(onClick = onMint, enabled = mintReady && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(strings.mintShare)
+            }
+            mintedShare?.let { minted ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.shareReady, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            strings.shareCode(minted.code),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            strings.shareExpires(formatInstant(minted.expiresAt)),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            if (burnAfterReading) strings.shareOutOfBandOnce else strings.shareOutOfBand,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { onCopyCode(minted.code) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(strings.copyCode)
+                            }
+                            OutlinedButton(onClick = onClearMinted, modifier = Modifier.weight(1f)) {
+                                Text(strings.clear)
+                            }
                         }
-                        OutlinedButton(onClick = onClearMinted, modifier = Modifier.weight(1f)) {
+                    }
+                }
+            }
+        }
+        if (tab == ShareTab.OPEN) {
+            OutlinedTextField(
+                redeemCode,
+                onRedeemCodeChange,
+                label = { Text(strings.shareCodeField) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                redeemPassphrase,
+                onRedeemPassphraseChange,
+                label = { Text(strings.tempPassphraseShort) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                isError = redeemPassphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(redeemPassphrase),
+                supportingText = {
+                    if (redeemPassphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(redeemPassphrase)) {
+                        Text(strings.passphrasePolicyHint)
+                    }
+                },
+                keyboardOptions = SubmitKeyboardOptions,
+                keyboardActions = submitKeyboardActions(redeemReady && !busy, onRedeem),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                strings.someSharesBurnNote,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onRedeem, enabled = redeemReady && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(strings.redeemShare)
+            }
+            redeemedContents?.let { contents ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.shareOpened, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.SemiBold)
+                        Text(strings.shareOpenedTitle(contents.title), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.shareOpenedType(strings.secretTypeLabel(contents.secretType)), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+                        contents.fields["body"]?.let { body ->
+                            Text(strings.payloadLabelShort, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+                            Text(body, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        contents.sharerNote?.let { note ->
+                            Text(strings.shareOpenedNote(note), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(strings.shareOpenedCreated(formatInstant(contents.createdAt)), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = onClearRedeemed, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.clear)
                         }
                     }
                 }
             }
         }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        CapabilityGroupLabel(
-            strings.groupRedeemShare,
-            strings.serverRequired,
-            serverAvailable,
-        )
-        OutlinedTextField(
-            redeemCode,
-            onRedeemCodeChange,
-            label = { Text(strings.shareCodeField) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            redeemPassphrase,
-            onRedeemPassphraseChange,
-            label = { Text(strings.tempPassphraseShort) },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            isError = redeemPassphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(redeemPassphrase),
-            supportingText = {
-                if (redeemPassphrase.isNotEmpty() && !ShareExchange.meetsPassphrasePolicy(redeemPassphrase)) {
-                    Text(strings.passphrasePolicyHint)
-                }
-            },
-            keyboardOptions = SubmitKeyboardOptions,
-            keyboardActions = submitKeyboardActions(redeemReady, onRedeem),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            strings.someSharesBurnNote,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Button(onClick = onRedeem, enabled = redeemReady && !busy, modifier = Modifier.fillMaxWidth()) {
-            Text(strings.redeemShare)
-        }
-        redeemedContents?.let { contents ->
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(strings.shareOpened, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.SemiBold)
-                    Text(strings.shareOpenedTitle(contents.title), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
-                    Text(strings.shareOpenedType(strings.secretTypeLabel(contents.secretType)), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                    contents.fields["body"]?.let { body ->
-                        Text(strings.payloadLabelShort, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                        Text(body, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    contents.sharerNote?.let { note ->
-                        Text(strings.shareOpenedNote(note), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(strings.shareOpenedCreated(formatInstant(contents.createdAt)), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = onClearRedeemed, modifier = Modifier.fillMaxWidth()) {
-                        Text(strings.clear)
-                    }
-                }
-            }
-        }
-
-        if (authenticated) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            CapabilityGroupLabel(
-                strings.groupYourShares,
-                strings.loginRequired,
-                serverAvailable && authenticated,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (tab == ShareTab.MANAGE && authenticated) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(strings.groupYourShares, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(
                     onClick = onRefreshShares,
                     enabled = serverAvailable && !busy,
-                    modifier = Modifier.weight(1f),
                 ) {
                     Text(strings.refresh)
                 }

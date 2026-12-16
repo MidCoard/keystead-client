@@ -1,13 +1,8 @@
 package top.focess.keystead.client.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import top.focess.keystead.client.i18n.LocalStrings
 
 internal enum class RecoveryMethod {
@@ -30,29 +25,16 @@ internal fun RecoveryHub(
 ) {
     val strings = LocalStrings.current
     DestinationCard {
-        SectionHeader(strings.destinationLabel(KeysteadDestination.RECOVERY))
+        DestinationHeading(KeysteadDestination.RECOVERY)
         Text(
             strings.recoveryHubIntro,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            RecoveryHubPresentation.methods.forEach { candidate ->
-                KeysteadChoiceChip(
-                    selected = method == candidate,
-                    onClick = { onMethodChange(candidate) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        when (candidate) {
-                            RecoveryMethod.PORTABLE_BACKUP -> strings.recoverFromBackup
-                            RecoveryMethod.SERVER -> strings.recoverFromServer
-                        },
-                    )
-                }
+        ChoiceBar(RecoveryHubPresentation.methods, method, onMethodChange) {
+            when (it) {
+                RecoveryMethod.PORTABLE_BACKUP -> strings.recoverFromBackup
+                RecoveryMethod.SERVER -> strings.recoverFromServer
             }
         }
     }

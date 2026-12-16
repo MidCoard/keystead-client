@@ -17,7 +17,7 @@ The main areas have separate prerequisites:
 - **Recovery** restores a new local `.kvault` from a portable backup or from a same-account approval on another device.
 - **Backup** creates a portable encrypted backup of the open local vault.
 - **Share** creates or redeems a one-off encrypted share through the server.
-- **Settings** controls language and local vault-file deletion.
+- **Settings** controls language, automatic locking, browser pairing, configuration location, and local vault-file deletion.
 
 A server outage disables only server-backed actions. Local vault unlock, secrets, local login, settings, and portable-backup restore remain local.
 
@@ -34,15 +34,44 @@ Every local vault has a master-password unlock method. Local login is an optiona
 
 Local login is not a defense against a fully compromised, already signed-in desktop session. It is a convenient replacement for typing the vault master password when the operating-system biometric check or local-login passphrase can be satisfied.
 
+## Password health and quick access
+
+In **Secrets**, use the shield beside Filters to see exposed, weak, reused and expiring login passwords. The expiry filter includes expired logins and the next 14 days. Strength and reuse checks run locally. **Got it** remembers the current exposure warning on this device for this vault and record revision. The health list still shows it. A later edit can trigger another warning.
+
+While Keystead is running, press **Option + Command + K** on macOS or **Ctrl + Alt + K** on Windows. Unlock the vault if prompted. You can also open **Filters → Quick access**. Type to search logins and choose a row with the arrow keys. **Enter** copies the password, **Shift + Enter** copies the username, and **Escape** closes the panel. Keystead tries to clear its clipboard item after 30 seconds or on lock.
+
+## Browser autofill (Chrome and Edge)
+
+1. Unlock your vault. In **Settings → Browser autofill**, choose **Set up extension**. Choose **Open Chrome** or **Open Edge** in the setup dialog.
+2. If the page does not open, copy the corresponding address (`chrome://extensions/` or `edge://extensions/`) into the browser. Turn on Developer mode, choose **Load unpacked**, and select the folder shown in Keystead. Pin Keystead to your toolbar.
+3. Choose **Copy pairing code** in Keystead. Paste the code into the toolbar extension to pair automatically. You can also type it and press Enter.
+4. Allow HTTPS site access and notifications when prompted. The input button and sign-up notifications are enabled by default. Reload previously open pages. On a supported form, click the Keystead icon beside the field and choose an account. This replaces existing entries and leaves submission to you. The saved login must match the HTTPS origin, including the subdomain and port.
+5. On a sign-up page, choose **New login** to open a draft in Keystead. Save the login there and return to the form to fill it.
+6. If the paired vault locks, choose **Unlock with Touch ID** or **Unlock with Windows Hello** beside the field and approve the system prompt. Set up **Local login** first. Otherwise unlock in Keystead. Never enter the vault passphrase into the web page.
+
+Press **Alt + Down Arrow** (Option + Down Arrow on Mac) in a login field to open the account chooser. A matching username appears first. Use the arrow keys and Enter to choose a login. On a password-change form marked with current and new password fields, autofill targets the current password only. Choose **Update saved password** to edit the matching login in Keystead. Enter the new password there and save after the site accepts the change. The extension leaves the new password on the page.
+
+The one-time code contains a loopback port and a random 32-byte pairing key. It expires two minutes after generation or sooner if the vault locks before pairing, the code is replaced, or the desktop app exits. After 30 seconds Keystead clears the clipboard if it still contains the code.
+
+### Remembered browsers
+
+Pair once for each Chrome or Edge profile. The desktop app must be running. After either side restarts, the extension reconnects when requested. Pairing does not unlock the vault. A grant is bound to the vault file path and fingerprint used during pairing.
+
+Each profile holds one grant at a time. The toolbar popup shows **Paired** and the device ID. To switch, choose **Unpair**, confirm, then paste a fresh code. When Keystead is reachable the browser also revokes its desktop authorization, even with the vault locked. If the desktop is offline, remove the old device ID from Keystead settings when you return. In **Settings → Browser autofill**, use **Revoke** to remove authorizations you no longer use. Match the short identifier in the extension icon’s tooltip to the desktop list. Revocation closes the local listener and removes the saved authorization. A revoked browser must obtain a new code. Clearing extension storage or removing the extension also requires a new code.
+
+The extension stores the local port, short identifier and a non-extractable AES-GCM CryptoKey in extension-origin IndexedDB. Non-extractable restricts Web Crypto exports and does not guarantee hardware protection of the browser profile. The desktop protects the grant with macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service (requires `/usr/bin/secret-tool`). Pairing fails if protected storage is unavailable. Grant files in `browser-pairings` are empty markers on macOS and Linux and protected blobs on Windows. No vault passphrase or unlock key is saved in the grant. A new random value binds encrypted requests to each listener lifetime. If a port is busy or credential storage is locked, the entry appears unavailable. Resolve the conflict and restart Keystead or revoke and pair again.
+
+For the first upgrade from the session-only extension (1.2 or earlier), use **Set up extension** to update files, click **Reload** on the browser’s extensions page, pair once and refresh your login tabs. Later updates can reuse the grant if the extension profile and vault are unchanged.
+
 ## Personal-record synchronization
 
 The server stores one encrypted record event stream per account. Events are append-only during normal synchronization. It does not store a vault header and cannot verify which DEK produced an event.
 
 The client therefore validates every downloaded event locally against the open vault's DEK. Authentic events are imported. Events that fail authentication or do not belong to the open vault are ignored and reported to the user. Deletions are synchronized as authenticated tombstone events.
 
-Sync is available only while the local vault is open. After refreshing the record comparison, the user explicitly selects records to upload. Uploading is idempotent and sends only the selected current encrypted records; it does not advance a global cursor past unselected records.
+While the vault is open, signed in and online, Keystead checks for remote changes in the background every two minutes. A link in the status bar opens Sync when downloads or issues need review. Routine comparisons stay silent and preserve your selection policy. Opening Sync refreshes the comparison. Use **Review downloads** to inspect server changes and apply selected versions. Private fields are masked by default. Select local records in the main list to upload them. Uploading is idempotent and sends only the selected current encrypted records; it does not advance a global cursor past unselected records.
 
-The same selection can remove server copies. After confirmation, the server physically removes all stored events for those selected record IDs while leaving the local vault unchanged. This privacy operation is different from a synchronized tombstone: another client that still has the record can upload it again, and the server retains a redacted purge audit event.
+Expand a record and choose **Remove server copy** to delete its server history. After confirmation, the server physically removes all stored events for that record ID while leaving the local vault unchanged. This privacy operation is different from a synchronized tombstone: another client that still has the record can upload it again, and the server retains a redacted purge audit event.
 
 Different devices can synchronize the same account only after they possess the same DEK. Server-assisted reconstruction supplies that DEK without revealing it to the server.
 

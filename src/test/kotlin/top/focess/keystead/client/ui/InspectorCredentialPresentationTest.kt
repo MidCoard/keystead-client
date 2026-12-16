@@ -19,11 +19,11 @@ class InspectorCredentialPresentationTest {
         assertEquals("alice@example.com", rows[0].value)
         assertTrue(rows[0].copyEnabled)
         assertEquals("••••••", rows[1].value)
-        assertFalse(rows[1].copyEnabled)
+        assertTrue(rows[1].copyEnabled)
     }
 
     @Test
-    fun revealedPasswordStaysInThePasswordRowAndBecomesCopyable() {
+    fun revealedPasswordStaysInThePasswordRowAndRemainsCopyable() {
         val password = InspectorCredentialPresentation.rows("alice", "correct horse")[1]
 
         assertEquals("correct horse", password.value)

@@ -1,6 +1,5 @@
 package top.focess.keystead.client.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,12 +41,12 @@ internal fun LocalLoginPanel(
         secureStorage.biometricAvailability == BiometricAvailability.AVAILABLE
 
     DestinationCard {
-        SectionHeader(strings.destinationLabel(KeysteadDestination.DEVICE_ACCESS))
+        DestinationHeading(KeysteadDestination.DEVICE_ACCESS)
         ActionProgress(busy)
         Text(
             strings.deviceAccessIntro(presentation.provider),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
         )
 
         LocalLoginSection {
@@ -77,7 +76,7 @@ internal fun LocalLoginPanel(
                     DeviceLoginState.UNAVAILABLE -> strings.deviceLoginUnavailable
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
             )
 
             Text(
@@ -125,7 +124,6 @@ internal fun LocalLoginPanel(
                 OutlinedButton(
                     onClick = onRemoveLocalLogin,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
@@ -144,7 +142,6 @@ private fun LocalLoginSection(content: @Composable () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.82f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -165,7 +162,6 @@ private fun LocalLoginBadge(label: String, ready: Boolean) {
             } else {
                 MaterialTheme.colorScheme.surface
             },
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Text(
             label,

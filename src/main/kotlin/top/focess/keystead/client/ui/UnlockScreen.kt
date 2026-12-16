@@ -30,7 +30,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,13 +97,15 @@ fun UnlockScreen(
                     }
                 }
                 Text(
-                    strings.appTitle,
+                    strings.vaultLockedHeading,
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    strings.vaultLockedHeading,
+                    vaultDirectory.substringAfterLast(java.io.File.separatorChar),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -152,6 +158,8 @@ fun UnlockScreen(
                         }
                     }
                     VaultUnlockMethod.MASTER_PASSWORD -> {
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(focus) { focus.requestFocus() }
                         OutlinedTextField(
                             masterPassword,
                             onMasterPasswordChange,
@@ -160,8 +168,8 @@ fun UnlockScreen(
                             singleLine = true,
                             keyboardOptions = SubmitKeyboardOptions,
                             keyboardActions =
-                                submitKeyboardActions(masterPassword.isNotBlank(), onOpen),
-                            modifier = Modifier.fillMaxWidth(),
+                                submitKeyboardActions(masterPassword.isNotBlank() && !busy, onOpen),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
                         )
                         Button(
                             onClick = onOpen,

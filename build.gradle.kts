@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "top.focess"
-version = "1.1.6"
+version = "1.2.0"
 
 val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
 val isWindowsHost = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
@@ -35,7 +35,7 @@ val prepareWindowsAwtFontConfig = tasks.register("prepareWindowsAwtFontConfig") 
 }
 val macTouchIdHelper = layout.buildDirectory.file("app-resources/macos/keystead-mac-secure-store")
 val unsignedMacTouchIdHelper = layout.buildDirectory.file("tmp/mac-touch-id/keystead-mac-secure-store")
-val macDmgFile = layout.buildDirectory.file("compose/binaries/main/dmg/Keystead-1.1.6.dmg")
+val macDmgFile = layout.buildDirectory.file("compose/binaries/main/dmg/Keystead-${project.version}.dmg")
 val compileMacTouchIdHelperBinary =
     tasks.register<Exec>("compileMacTouchIdHelperBinary") {
         onlyIf { isMacHost }
@@ -91,6 +91,16 @@ val compileMacTouchIdHelper =
         )
     }
 
+val quickAccessHelper = layout.buildDirectory.file("app-resources/macos/keystead-quick-access")
+val compileQuickAccessHelper = tasks.register<Exec>("compileQuickAccessHelper") {
+    onlyIf { isMacHost }
+    val source = layout.projectDirectory.file("src/main/swift/KeysteadQuickAccess.swift")
+    inputs.file(source)
+    outputs.file(quickAccessHelper)
+    doFirst { quickAccessHelper.get().asFile.parentFile.mkdirs() }
+    commandLine("xcrun", "swiftc", "-O", source.asFile.absolutePath, "-o", quickAccessHelper.get().asFile.absolutePath)
+}
+
 val fixMacDmgVolumeIcon =
     tasks.register<Exec>("fixMacDmgVolumeIcon") {
         onlyIf { isMacHost }
@@ -108,7 +118,9 @@ val fixMacDmgVolumeIcon =
     }
 
 tasks.configureEach {
-    if (name == "prepareAppResources") dependsOn(compileMacTouchIdHelper)
+    if (name in listOf("prepareAppResources", "prepareReleaseAppResources", "run", "runRelease")) {
+        dependsOn(compileMacTouchIdHelper, compileQuickAccessHelper)
+    }
     if (isWindowsHost && name in listOf("prepareAppResources", "prepareReleaseAppResources", "run", "runRelease", "test")) {
         dependsOn(prepareWindowsAwtFontConfig)
     }
@@ -118,12 +130,15 @@ tasks.configureEach {
     if (name == "packageDmg") finalizedBy(fixMacDmgVolumeIcon)
     if (name == "createDistributable" && isMacHost) {
         inputs.file(macTouchIdHelper)
+        inputs.file(quickAccessHelper)
         doLast {
             val packagedHelper =
                 layout.buildDirectory
                     .file("compose/binaries/main/app/Keystead.app/Contents/app/resources/keystead-mac-secure-store")
                     .get()
                     .asFile
+            val shortcut = packagedHelper.resolveSibling("keystead-quick-access")
+            check(shortcut.isFile && shortcut.setExecutable(true, false) && shortcut.canExecute())
             check(packagedHelper.isFile && packagedHelper.setExecutable(true, false) && packagedHelper.canExecute()) {
                 "Packaged macOS Touch ID helper is missing or not executable"
             }
@@ -221,10 +236,10 @@ compose.desktop {
             // The packaged image is produced with jlink. HttpClient is loaded by
             // the server clients at runtime, so static module discovery does not
             // reliably include it in the minimized JRE.
-            modules("java.net.http")
+            modules("java.net.http", "jdk.httpserver")
             // Installer version mirrors the project release version. Bump per release.
             // macOS DMG requires MAJOR > 0; the project is now 1.x so Dmg is built.
-            packageVersion = "1.1.6"
+            packageVersion = project.version.toString()
             // keystead-core's fail-closed native locked memory requires native access
             // to be granted to the unnamed module. Without this the packaged launcher
             // (Msi/Dmg/Deb) crashes with NativeMemoryUnavailableException on the first

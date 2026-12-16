@@ -310,11 +310,53 @@ private func delete(account: String) -> Never {
     }
 }
 
+// Browser grants contain only the loopback credential and its vault binding.
+// Use a separate, non-synchronizing Keychain service, never the biometric vault key.
+private func browserGrant(_ command: String) -> Never {
+    let account = accountArgument()
+    guard UUID(uuidString: account) != nil else { fail(.ioFailure, "invalid-grant-id") }
+    var query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "top.focess.keystead.browser.v1",
+        kSecAttrAccount as String: account,
+        kSecAttrSynchronizable as String: false,
+    ]
+    let status: OSStatus
+    switch command {
+    case "browser-add":
+        var data = FileHandle.standardInput.readDataToEndOfFile()
+        defer { data.resetBytes(in: 0..<data.count) }
+        guard !data.isEmpty, data.count <= maximumSecretBytes else { fail(.ioFailure, "invalid-grant") }
+        query[kSecAttrLabel as String] = "Keystead browser pairing"
+        query[kSecValueData as String] = data
+        status = SecItemAdd(query as CFDictionary, nil)
+    case "browser-read":
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess {
+            guard var data = result as? Data, data.count <= maximumSecretBytes else { fail(.corrupt, "invalid-grant") }
+            FileHandle.standardOutput.write(data)
+            data.resetBytes(in: 0..<data.count)
+        }
+    case "browser-remove":
+        status = SecItemDelete(query as CFDictionary)
+        if status == errSecItemNotFound { exit(0) }
+    default:
+        fail(.ioFailure, "invalid-grant-command")
+    }
+    guard status == errSecSuccess else { fail(.accessDenied, "browser-keychain-unavailable") }
+    exit(0)
+}
+
 guard CommandLine.arguments.count >= 2 else {
     fail(.ioFailure, "mac-touch-id-command-missing")
 }
 
 switch CommandLine.arguments[1] {
+case "browser-add", "browser-read", "browser-remove":
+    browserGrant(CommandLine.arguments[1])
 case "availability":
     availability()
 case "save":

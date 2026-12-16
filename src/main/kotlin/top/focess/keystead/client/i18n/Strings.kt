@@ -112,11 +112,33 @@ internal interface Strings {
     val passwordBreachCheckUnavailable: String
     val passwordBreachPrivacy: String
     fun passwordBreachAuditFound(count: Int): String
+    val breachNoticeSingle: String
+    val reviewBreaches: String
+    val breachListTitle: String
+    val backToList: String
+    val acknowledgeBreaches: String
+    val breachNoticeSaveFailed: String
     fun passwordLeakBadge(count: Int): String
     val fieldCategory: String
     val fieldProvider: String
     val fieldSoftware: String
     val fieldAccount: String
+    val passwordHealth: String
+    val healthAll: String
+    val healthWeak: String
+    val healthReused: String
+    val healthExposed: String
+    val healthExpiry: String
+    val healthChecking: String
+    val healthIncomplete: String
+    val healthEmpty: String
+    val quickAccess: String
+    val quickPassword: String
+    val quickUsername: String
+    val shortcutUnavailable: String
+    val syncAttention: String
+    val syncRetry: String
+    val syncMismatch: String
     val fieldExpiry: String
     val generate: String
     val passwordGeneratorTitle: String
@@ -180,6 +202,17 @@ internal interface Strings {
     fun expiryLabel(status: SecretExpiryStatus, daysRemaining: Long): String
 
     val settingsTitle: String
+    val noMatches: String
+    val recordInfo: String
+    val browserTitle: String
+    val browserHelp: String
+    val browserFolder: String
+    val browserPair: String
+    val browserDisconnect: String
+    val browserWaiting: String
+    val browserConnected: String
+    val browserLocked: String
+    val browserFailure: String
     val settingsIntro: String
     val configLocationLabel: String
     val configLocationHelp: String
@@ -278,6 +311,42 @@ internal interface Strings {
     fun pageOf(current: Int, total: Int): String
     fun shareTtlLabel(ttl: ShareExchange.ShareTtl): String
 
+    val generalSettings: String
+    val vaultStorage: String
+    val openExtensions: String
+    val openChrome: String
+    val openEdge: String
+    val loadExtension: String
+    val pairExtension: String
+    val browserOpenFailed: String
+    val closeSetup: String
+    val shareManage: String
+    val shareCreate: String
+    val shareOpen: String
+    val browserAuthorized: String
+    val browserUnavailable: String
+    val browserRevoked: String
+    val browserRevokeFailed: String
+    val browserSetup: String
+    val browserSetupGuide: String
+    val browserPath: String
+    val browserSetupPair: String
+    val syncChanges: String
+    val syncReview: String
+    val syncSearch: String
+    val syncUpToDate: String
+    val syncEmpty: String
+    val syncStart: String
+    val syncUploadHint: String
+    val syncDownloadHint: String
+    val syncUploadWarning: String
+    val syncReviewHint: String
+    val syncStatus: String
+    val syncRecord: String
+    val syncField: String
+    val syncDelete: String
+    fun syncApplied(count: Int): String
+    val syncAllMatched: String
     val serverSync: String
     val serverChecking: String
     val serverOnline: String

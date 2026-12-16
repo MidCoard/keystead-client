@@ -1,8 +1,22 @@
 package top.focess.keystead.client.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,7 +24,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -21,16 +41,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.focess.keystead.client.SyncRecordSelection
+import top.focess.keystead.client.SyncRecordChoice
 import top.focess.keystead.client.ConflictAssessment
 import top.focess.keystead.client.PersonalVaultRecordInventory
 import top.focess.keystead.client.RecordComparisonEntry
@@ -46,6 +68,8 @@ internal fun SyncPanel(
     vaultOpen: Boolean,
     authenticated: Boolean,
     serverAvailability: ServerAvailability,
+    username: String,
+    onOpenAccount: () -> Unit,
     onCheckServer: () -> Unit,
     onPull: () -> Unit,
     onUploadSelected: (Set<String>) -> Unit,
@@ -61,26 +85,47 @@ internal fun SyncPanel(
     val serverAvailable = serverAvailability.isOnline
     val serverReady = SyncFormModel.canUseServer(authenticated, serverAvailable)
 
-    DestinationCard {
-        SectionHeader(strings.serverSync)
-        ActionProgress(busy)
-        ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
-        if (!authenticated) {
-            Text(
-                strings.syncNotSignedInHelp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
+    val canSync = vaultOpen && serverReady && recordInventory?.vaultMismatch != true && !busy
+    val entries = recordInventory?.comparisons.orEmpty()
+    val downloads = entries.count { it.canReviewDownload }
+    DestinationCard(Modifier.widthIn(max = 1100.dp).fillMaxWidth().fillMaxHeight()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(strings.serverSync, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (authenticated) {
+                    Text(
+                        strings.signedInAs(username),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (authenticated) {
+                OutlinedButton(onClick = onRefreshRecords, enabled = !busy && serverReady) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.refresh)
+                }
+                Button(onClick = onPull, enabled = canSync && downloads > 0) {
+                    Text("${strings.syncReview} ($downloads)")
+                }
+            }
         }
-
-        CapabilityGroupLabel(strings.groupVaultsAndSync, strings.loginRequired, serverReady)
-        val vaultMismatch = recordInventory?.vaultMismatch == true
-        Button(
-            onClick = onPull,
-            enabled = vaultOpen && serverReady && !vaultMismatch && !busy,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(strings.pull)
+        ActionProgress(busy)
+        if (!serverAvailable) ConnectedAvailabilityNotice(serverAvailability, onCheckServer)
+        if (!authenticated) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            ) {
+                Icon(SyncIcon, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(strings.syncNotSignedInHelp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onOpenAccount) { Text(strings.signIn) }
+            }
+            return@DestinationCard
         }
         conflictAssessment?.let { assessment ->
             Surface(
@@ -114,7 +159,7 @@ internal fun SyncPanel(
                         if (assessment.canAutoRecover) {
                             Button(
                                 onClick = onPullAndRetry,
-                                enabled = serverAvailable && !busy,
+                                enabled = canSync,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(strings.pullAndRetry)
@@ -122,7 +167,7 @@ internal fun SyncPanel(
                         } else {
                             Button(
                                 onClick = onPull,
-                                enabled = serverAvailable && !busy,
+                                enabled = canSync,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(strings.pullLatest)
@@ -139,30 +184,25 @@ internal fun SyncPanel(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        CapabilityGroupLabel(strings.recordInventory, strings.loginRequired, serverReady)
-        OutlinedButton(
-            onClick = onRefreshRecords,
-            enabled = serverReady && !busy,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(strings.refreshRecordInventory)
+        if (recordInventory == null) {
+            if (serverReady && !busy) Text(strings.syncStart)
+            return@DestinationCard
         }
-        recordInventory?.let { inventory ->
-            RecordInventory(
-                inventory = inventory,
-                actionsEnabled = vaultOpen && serverReady && !busy,
-                serverActionsEnabled = serverReady && !busy,
-                localRecordTitles = localRecordTitles,
-                onUploadSelected = onUploadSelected,
-                onRequestRemoveSelected = onRequestRemoveSelected,
-            )
-        }
+        RecordInventory(
+            inventory = recordInventory,
+            actionsEnabled = canSync,
+            serverActionsEnabled = serverReady && !busy,
+            localRecordTitles = localRecordTitles,
+            onUploadSelected = onUploadSelected,
+            onRequestRemoveSelected = onRequestRemoveSelected,
+        )
     }
 }
 
+private enum class RecordFilter { ALL, DIFFERENCES, MATCHED }
+
 @Composable
-private fun RecordInventory(
+private fun ColumnScope.RecordInventory(
     inventory: PersonalVaultRecordInventory,
     actionsEnabled: Boolean,
     serverActionsEnabled: Boolean,
@@ -171,315 +211,298 @@ private fun RecordInventory(
     onRequestRemoveSelected: (Set<String>) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val currentRemoteCount = inventory.remoteHistory.map { it.recordHash }.distinct().size
-    if (inventory.remoteHistory.isNotEmpty()) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    strings.remoteRecordSummary(inventory.remoteHistory.size, currentRemoteCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                )
-                inventory.serverFingerprint?.let {
-                    Text(
-                        it,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                if (inventory.invalidRemoteRecords > 0) {
-                    Text(
-                        strings.invalidRemoteHistory(inventory.invalidRemoteRecords),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (inventory.legacyRemoteRecords > 0) {
-                    Text(
-                        strings.legacyRemoteHistory(inventory.legacyRemoteRecords),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+    val colors = MaterialTheme.colorScheme
+    val entries = inventory.comparisons
+    if (entries == null) {
+        Text(strings.unlockVaultToCompare)
+        return
+    }
+    val titles = remember(inventory, localRecordTitles) { inventory.serverTitles + localRecordTitles }
+    val matched = entries.count { it.status == RecordComparisonStatus.MATCHED }
+    var filter by remember { mutableStateOf(RecordFilter.ALL) }
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(entries, titles, filter, search) {
+        val term = search.trim()
+        entries.filter { entry ->
+            val same = entry.status == RecordComparisonStatus.MATCHED
+            val visible = when (filter) {
+                RecordFilter.ALL -> true
+                RecordFilter.DIFFERENCES -> !same
+                RecordFilter.MATCHED -> same
             }
+            visible && (term.isEmpty() || titles[entry.secretId]?.contains(term, ignoreCase = true) == true ||
+                entry.recordHash.contains(term, ignoreCase = true))
+        }.sortedWith(compareBy({ it.status == RecordComparisonStatus.MATCHED }, { titles[it.secretId]?.lowercase() }))
+    }
+    val choices = remember(filtered, inventory.vaultMismatch) {
+        filtered.map { entry ->
+            SyncRecordChoice(
+                entry.secretId,
+                canUpload = !inventory.vaultMismatch && entry.canUpload,
+                canRemoveFromServer = entry.serverRevision != null,
+            )
         }
     }
-
+    var selection by remember(inventory, filter, search) { mutableStateOf(SyncRecordSelection()) }
+    val upload = remember(selection, choices) { selection.uploadableIds(choices) }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(filter, search) { scroll.scrollToItem(0) }
     if (inventory.vaultMismatch) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.errorContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-        ) {
+        Surface(color = colors.errorContainer, shape = MaterialTheme.shapes.small) {
             Text(
-                strings.personalVaultMismatch(
-                    inventory.serverFingerprint.orEmpty(),
-                    inventory.localFingerprint.orEmpty(),
-                ),
+                strings.personalVaultMismatch(inventory.serverFingerprint.orEmpty(), inventory.localFingerprint.orEmpty()),
                 modifier = Modifier.padding(12.dp),
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = colors.onErrorContainer,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
     }
-    val comparisons = inventory.comparisons
-    if (comparisons == null) {
-        Text(
-            strings.unlockVaultToCompare,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
+    if (inventory.invalidRemoteRecords > 0) {
+        Text(strings.invalidRemoteHistory(inventory.invalidRemoteRecords), color = colors.error)
+    }
+    if (inventory.legacyRemoteRecords > 0) {
+        Text(strings.legacyRemoteHistory(inventory.legacyRemoteRecords), color = colors.onSurfaceVariant)
+    }
+    if (entries.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(strings.syncEmpty) }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        RecordFilter.entries.forEach { mode ->
+            val label = when (mode) {
+                RecordFilter.ALL -> "${strings.all}  ${entries.size}"
+                RecordFilter.DIFFERENCES -> "${strings.syncChanges}  ${entries.size - matched}"
+                RecordFilter.MATCHED -> "${strings.recordComparisonStatus(RecordComparisonStatus.MATCHED)}  $matched"
+            }
+            KeysteadChoiceChip(selected = mode == filter, onClick = { filter = mode }) { Text(label) }
+        }
+        Spacer(Modifier.weight(1f))
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            singleLine = true,
+            modifier = Modifier.widthIn(max = 256.dp),
+            shape = MaterialTheme.shapes.medium,
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            placeholder = { Text(strings.syncSearch, style = MaterialTheme.typography.bodyMedium) },
+            trailingIcon = {
+                if (search.isNotEmpty()) {
+                    IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, strings.clear) }
+                }
+            },
         )
-    } else {
-        val recordsByType = comparisons.groupBy { it.secretType }
-        val knownTypes = SecretType.entries.map { it.name }
-        val orderedTypes = knownTypes + (recordsByType.keys - knownTypes.toSet()).sorted()
-        orderedTypes.forEach { type ->
-            val entries = recordsByType[type] ?: return@forEach
-            key(type) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            secretTypeLabel(type),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "(${entries.size})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    entries.forEach { entry ->
-                        key(entry.secretId) {
-                            UnifiedRecordRow(
-                                entry = entry,
-                                localTitle = localRecordTitles[entry.secretId],
-                                otherVault = inventory.vaultMismatch && entry.serverRevision != null,
-                                uploadEnabled = actionsEnabled && !inventory.vaultMismatch,
-                                removeEnabled = serverActionsEnabled,
-                                onUpload = { onUploadSelected(setOf(entry.secretId)) },
-                                onRemoveServerCopy = { onRequestRemoveSelected(setOf(entry.secretId)) },
-                            )
-                        }
+    }
+    Surface(color = colors.surfaceVariant, shape = MaterialTheme.shapes.small) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 48.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(strings.syncRecord, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            Text(strings.localBadge, Modifier.width(80.dp), style = MaterialTheme.typography.labelMedium)
+            Text(strings.serverBadge, Modifier.width(80.dp), style = MaterialTheme.typography.labelMedium)
+            Text(strings.syncStatus, Modifier.width(210.dp), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+    Box(Modifier.fillMaxSize().weight(1f)) {
+        if (filtered.isEmpty()) {
+            Text(
+                if (search.isBlank() && matched == entries.size) strings.syncAllMatched else strings.noMatches,
+                Modifier.align(Alignment.Center),
+                color = colors.onSurfaceVariant,
+            )
+        }
+        val groups = remember(filtered) { filtered.groupBy { it.secretType } }
+        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = scroll) {
+            val types = SecretType.entries.map { it.name }
+            for (type in types + (groups.keys - types.toSet()).sorted()) {
+                val records = groups[type] ?: continue
+                item("type-$type") {
+                    Text(
+                        "${secretTypeLabel(type)}  ·  ${records.size}",
+                        Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp),
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                items(records, key = { it.secretId }) { entry ->
+                    RecordRow(
+                        entry = entry,
+                        title = titles[entry.secretId] ?: "${secretTypeLabel(type)} · ${entry.recordHash.take(8)}",
+                        otherVault = inventory.vaultMismatch && entry.serverRevision != null,
+                        selected = entry.secretId in upload,
+                        canSelect = actionsEnabled,
+                        onToggle = { selection = selection.toggle(entry.secretId) },
+                        onRemove = { onRequestRemoveSelected(setOf(entry.secretId)) },
+                        canRemove = serverActionsEnabled,
+                    )
+                }
+            }
+            if (filtered.isNotEmpty() && inventory.remoteHistory.isNotEmpty()) {
+                item("history") {
+                    val count = entries.count { it.serverRevision != null }
+                    Text(
+                        strings.remoteRecordSummary(inventory.remoteHistory.size, count),
+                        Modifier.padding(top = 16.dp),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    inventory.serverFingerprint?.let {
+                        SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) }
                     }
                 }
             }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            when {
+                inventory.vaultMismatch -> strings.otherVaultBadge
+                matched == entries.size -> strings.syncUpToDate
+                upload.isNotEmpty() -> strings.syncUploadWarning
+                choices.any { it.canUpload } -> strings.syncUploadHint
+                filtered.any { it.canReviewDownload } -> strings.syncDownloadHint
+                else -> ""
+            },
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
+        if (upload.isNotEmpty()) {
+            TextButton(onClick = { selection = selection.clear() }) { Text(strings.clearRecordSelection) }
+        }
+        Button(onClick = { onUploadSelected(upload) }, enabled = actionsEnabled && upload.isNotEmpty()) {
+            Text(strings.uploadSelectedRecords(upload.size))
         }
     }
 }
 
 @Composable
-private fun UnifiedRecordRow(
+private fun RecordRow(
     entry: RecordComparisonEntry,
-    localTitle: String?,
+    title: String,
     otherVault: Boolean,
-    uploadEnabled: Boolean,
-    removeEnabled: Boolean,
-    onUpload: () -> Unit,
-    onRemoveServerCopy: () -> Unit,
+    selected: Boolean,
+    canSelect: Boolean,
+    onToggle: () -> Unit,
+    canRemove: Boolean,
+    onRemove: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    val accent =
-        when (entry.status) {
-            RecordComparisonStatus.MATCHED -> MaterialTheme.colorScheme.primary
-            RecordComparisonStatus.CONFLICT,
-            RecordComparisonStatus.UNVERIFIED,
-            RecordComparisonStatus.LOCAL_ONLY,
-            RecordComparisonStatus.SERVER_ONLY,
-            RecordComparisonStatus.LOCAL_NEWER,
-            RecordComparisonStatus.SERVER_NEWER,
-            RecordComparisonStatus.LEGACY_UNVERIFIABLE,
-            -> MaterialTheme.colorScheme.tertiary
-            RecordComparisonStatus.HASH_MISMATCH -> MaterialTheme.colorScheme.error
-        }
+    val colors = MaterialTheme.colorScheme
+    var expanded by remember { mutableStateOf(false) }
+    val accent = when (entry.status) {
+        RecordComparisonStatus.MATCHED -> colors.secondary
+        RecordComparisonStatus.LOCAL_ONLY, RecordComparisonStatus.LOCAL_NEWER -> colors.primary
+        RecordComparisonStatus.SERVER_ONLY, RecordComparisonStatus.SERVER_NEWER -> colors.tertiary
+        else -> colors.error
+    }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.44f) else colors.surface,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.72f)),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (entry.canUpload && !otherVault) {
+                Checkbox(selected, { onToggle() }, enabled = canSelect, modifier = Modifier.width(48.dp))
+            } else Spacer(Modifier.width(48.dp))
+            Text(
+                title, Modifier.weight(1f).clickable { expanded = !expanded }.padding(vertical = 14.dp, horizontal = 2.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+            )
+            Revision(entry.localRevision, entry.localDeleted)
+            Revision(entry.serverRevision, entry.serverDeleted)
+            Box(Modifier.width(166.dp)) {
+                Surface(shape = MaterialTheme.shapes.small, color = accent.copy(alpha = 0.10f)) {
                     Text(
-                        localTitle ?: secretTypeLabel(entry.secretType),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        if (otherVault) strings.otherVaultBadge else strings.recordComparisonStatus(entry.status),
+                        Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = if (otherVault) colors.error else accent,
+                        style = MaterialTheme.typography.labelMedium,
                     )
-                    if (localTitle != null) {
+                }
+            }
+            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.width(44.dp)) {
+                Icon(
+                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    if (expanded) strings.hideSyncDetails else strings.showSyncDetails,
+                )
+            }
+        }
+    }
+    if (expanded) {
+        Column(Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    HashEvidenceRow(strings.recordIdentifierHash, entry.recordHash)
+                    if (entry.localRevision != null) {
+                        HashEvidenceRow(
+                            "${strings.localBadge} · ${strings.revisionLabel}",
+                            entry.localRevision.toString(),
+                        )
+                        HashEvidenceRow(
+                            "${strings.localBadge} · ${strings.recordStateLabel}",
+                            strings.recordStateValue(entry.localDeleted),
+                        )
+                        HashEvidenceRow(
+                            strings.localProfileCiphertextHash,
+                            entry.localProfileCiphertextHash,
+                        )
+                        HashEvidenceRow(
+                            strings.localEnvelopeCiphertextHash,
+                            entry.localEnvelopeCiphertextHash,
+                        )
+                    }
+                    if (entry.serverRevision != null) {
+                        HashEvidenceRow(
+                            "${strings.serverBadge} · ${strings.revisionLabel}",
+                            entry.serverRevision.toString(),
+                        )
+                        HashEvidenceRow(
+                            "${strings.serverBadge} · ${strings.recordStateLabel}",
+                            strings.recordStateValue(entry.serverDeleted),
+                        )
                         Text(
-                            secretTypeLabel(entry.secretType),
+                            strings.serverSequence(entry.serverSequence),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                    }
-                }
-                if (entry.localRevision != null) {
-                    SideBadge(strings.localBadge, MaterialTheme.colorScheme.primary)
-                }
-                if (otherVault) {
-                    SideBadge(strings.otherVaultBadge, MaterialTheme.colorScheme.error)
-                } else if (entry.serverRevision != null) {
-                    SideBadge(strings.serverBadge, MaterialTheme.colorScheme.tertiary)
-                }
-                Text(
-                    strings.recordComparisonStatus(entry.status),
-                    color = accent,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (entry.localRevision != null) {
-                    Button(
-                        onClick = onUpload,
-                        // Records whose stable content already matches the latest server
-                        // event are not offered for upload; the server would no-op anyway.
-                        enabled = uploadEnabled && entry.status != RecordComparisonStatus.MATCHED,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(strings.uploadRecord)
-                    }
-                }
-                if (entry.serverRevision != null) {
-                    OutlinedButton(
-                        onClick = onRemoveServerCopy,
-                        enabled = removeEnabled,
-                        modifier = Modifier.weight(1f),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                    ) {
-                        Text(strings.removeServerCopy)
+                        HashEvidenceRow(
+                            strings.serverAdvertisedContentHash,
+                            entry.serverAdvertisedContentHash,
+                        )
+                        HashEvidenceRow(strings.serverComputedContentHash, entry.serverContentHash)
+                        HashEvidenceRow(
+                            strings.serverProfileCiphertextHash,
+                            entry.serverProfileCiphertextHash,
+                        )
+                        HashEvidenceRow(
+                            strings.serverEnvelopeCiphertextHash,
+                            entry.serverEnvelopeCiphertextHash,
+                        )
                     }
                 }
             }
-            HashEvidenceBlock {
-                HashEvidenceRow(strings.recordIdentifierHash, entry.recordHash)
-                if (entry.localRevision != null) {
-                    HashEvidenceRow(
-                        "${strings.localBadge} · ${strings.revisionLabel}",
-                        entry.localRevision.toString(),
-                    )
-                    HashEvidenceRow(
-                        "${strings.localBadge} · ${strings.recordStateLabel}",
-                        strings.recordStateValue(entry.localDeleted),
-                    )
-                    HashEvidenceRow(
-                        strings.localProfileCiphertextHash,
-                        entry.localProfileCiphertextHash,
-                    )
-                    HashEvidenceRow(
-                        strings.localEnvelopeCiphertextHash,
-                        entry.localEnvelopeCiphertextHash,
-                    )
-                }
-                if (entry.serverRevision != null) {
-                    HashEvidenceRow(
-                        "${strings.serverBadge} · ${strings.revisionLabel}",
-                        entry.serverRevision.toString(),
-                    )
-                    HashEvidenceRow(
-                        "${strings.serverBadge} · ${strings.recordStateLabel}",
-                        strings.recordStateValue(entry.serverDeleted),
-                    )
-                    Text(
-                        strings.serverSequence(entry.serverSequence),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    HashEvidenceRow(
-                        strings.serverAdvertisedContentHash,
-                        entry.serverAdvertisedContentHash,
-                    )
-                    HashEvidenceRow(strings.serverComputedContentHash, entry.serverContentHash)
-                    HashEvidenceRow(
-                        strings.serverProfileCiphertextHash,
-                        entry.serverProfileCiphertextHash,
-                    )
-                    HashEvidenceRow(
-                        strings.serverEnvelopeCiphertextHash,
-                        entry.serverEnvelopeCiphertextHash,
-                    )
+            if (entry.serverRevision != null) {
+                TextButton(onClick = onRemove, enabled = canRemove, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    Text(strings.removeServerCopy)
                 }
             }
         }
     }
+    HorizontalDivider(color = colors.outlineVariant)
 }
 
 @Composable
-private fun SideBadge(label: String, color: Color) {
-    Surface(
-        shape = MaterialTheme.shapes.extraSmall,
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.6f)),
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            color = color,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun HashEvidenceBlock(content: @Composable () -> Unit) {
-    val strings = LocalStrings.current
-    var expanded by remember { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }) {
-        Icon(
-            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-            contentDescription = null,
-        )
-        Text(if (expanded) strings.hideSyncDetails else strings.showSyncDetails)
-    }
-    if (expanded) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraSmall,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.46f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            SelectionContainer {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    content()
-                }
-            }
-        }
-    }
+private fun Revision(revision: Long?, deleted: Boolean?) {
+    Text(
+        if (deleted == true) LocalStrings.current.recordStateValue(true) else revision?.let { "v$it" } ?: "—",
+        Modifier.width(80.dp),
+        color = if (deleted == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable

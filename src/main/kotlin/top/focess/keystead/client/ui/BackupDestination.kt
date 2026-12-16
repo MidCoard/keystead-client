@@ -1,6 +1,8 @@
 package top.focess.keystead.client.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
@@ -8,6 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,18 +38,21 @@ internal fun BackupPanel(
     val exportReady =
         BackupFormModel.canExport(vaultOpen, backupPassword, backupPasswordConfirmation)
     DestinationCard {
-        SectionHeader(strings.destinationLabel(KeysteadDestination.BACKUP))
+        DestinationHeading(KeysteadDestination.BACKUP)
         ActionProgress(busy)
         Text(
             strings.fullBackupIntro,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(
-            strings.createPortableBackupHelp,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+            Text(
+                strings.createPortableBackupHelp,
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (!vaultOpen) {
             Text(
                 strings.openVaultToCreateBackup,
@@ -75,7 +83,7 @@ internal fun BackupPanel(
                     null
                 },
             keyboardOptions = SubmitKeyboardOptions,
-            keyboardActions = submitKeyboardActions(exportReady, onExportBackup),
+            keyboardActions = submitKeyboardActions(exportReady && !busy, onExportBackup),
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
@@ -129,6 +137,7 @@ internal fun PortableBackupRestorePanel(
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
             OutlinedTextField(
@@ -152,6 +161,7 @@ internal fun PortableBackupRestorePanel(
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
             OutlinedTextField(
@@ -173,54 +183,62 @@ internal fun PortableBackupRestorePanel(
                 Text(strings.chooseRestoreTarget)
             }
         }
-        OutlinedTextField(
-            value = backupPassword,
-            onValueChange = onBackupPasswordChange,
-            label = { Text(strings.backupPassword) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = backupPasswordConfirmation,
-            onValueChange = onBackupPasswordConfirmationChange,
-            label = { Text(strings.confirmBackupPassword) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            isError = !backupPasswordsMatch,
-            supportingText =
-                if (!backupPasswordsMatch) {
-                    { Text(strings.backupPasswordsDoNotMatch) }
-                } else {
-                    null
-                },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = newMasterPassphrase,
-            onValueChange = onNewMasterPassphraseChange,
-            label = { Text(strings.newVaultMasterPassphrase) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = newMasterPassphraseConfirmation,
-            onValueChange = onNewMasterPassphraseConfirmationChange,
-            label = { Text(strings.confirmNewVaultMasterPassphrase) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            isError = !masterPassphrasesMatch,
-            supportingText =
-                if (!masterPassphrasesMatch) {
-                    { Text(strings.masterPassphrasesDoNotMatch) }
-                } else {
-                    null
-                },
-            keyboardOptions = SubmitKeyboardOptions,
-            keyboardActions = submitKeyboardActions(reviewReady, onReviewRestore),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            FlowRow(
+                maxItemsInEachRow = if (maxWidth >= 600.dp) 2 else 1,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = backupPassword,
+                    onValueChange = onBackupPasswordChange,
+                    label = { Text(strings.backupPassword) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = backupPasswordConfirmation,
+                    onValueChange = onBackupPasswordConfirmationChange,
+                    label = { Text(strings.confirmBackupPassword) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = !backupPasswordsMatch,
+                    supportingText =
+                        if (!backupPasswordsMatch) {
+                            { Text(strings.backupPasswordsDoNotMatch) }
+                        } else {
+                            null
+                        },
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = newMasterPassphrase,
+                    onValueChange = onNewMasterPassphraseChange,
+                    label = { Text(strings.newVaultMasterPassphrase) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = newMasterPassphraseConfirmation,
+                    onValueChange = onNewMasterPassphraseConfirmationChange,
+                    label = { Text(strings.confirmNewVaultMasterPassphrase) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = !masterPassphrasesMatch,
+                    supportingText =
+                        if (!masterPassphrasesMatch) {
+                            { Text(strings.masterPassphrasesDoNotMatch) }
+                        } else {
+                            null
+                        },
+                    keyboardOptions = SubmitKeyboardOptions,
+                    keyboardActions = submitKeyboardActions(reviewReady && !busy, onReviewRestore),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         Button(
             onClick = onReviewRestore,
             enabled = reviewReady && !busy,
