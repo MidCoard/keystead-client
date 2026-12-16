@@ -212,20 +212,16 @@ internal fun PortableBackupRestorePanel(
                         },
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                MasterPasswordField(
                     value = newMasterPassphrase,
                     onValueChange = onNewMasterPassphraseChange,
-                    label = { Text(strings.newVaultMasterPassphrase) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = strings.newVaultMasterPassphrase,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                MasterPasswordField(
                     value = newMasterPassphraseConfirmation,
                     onValueChange = onNewMasterPassphraseConfirmationChange,
-                    label = { Text(strings.confirmNewVaultMasterPassphrase) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = strings.confirmNewVaultMasterPassphrase,
                     isError = !masterPassphrasesMatch,
                     supportingText =
                         if (!masterPassphrasesMatch) {
@@ -233,7 +229,6 @@ internal fun PortableBackupRestorePanel(
                         } else {
                             null
                         },
-                    keyboardOptions = SubmitKeyboardOptions,
                     keyboardActions = submitKeyboardActions(reviewReady && !busy, onReviewRestore),
                     modifier = Modifier.weight(1f),
                 )

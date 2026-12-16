@@ -60,9 +60,24 @@ internal object BrowserExtension {
     }
 }
 
-internal class BrowserRequest(val action: String, val origin: String, val id: String?) {
+internal class BrowserRequest(
+    val action: String,
+    val origin: String,
+    val id: String?,
+    private val username: String? = null,
+    private val password: String? = null,
+) {
     fun matches(item: SecretListItem): Boolean =
         item.type == SecretType.LOGIN_PASSWORD.name && BrowserExtension.site(item.url) == origin
+
+    fun saveSignup(vault: LocalVaultSession): String {
+        if (action != "saveSignup" || id != null || BrowserExtension.site(origin) != origin ||
+            username.isNullOrBlank() || password.isNullOrBlank() || username.length > 320 || password.length > 1024
+        ) return "blocked"
+        if (vault.listSecrets().any { matches(it) && it.username == username }) return "duplicate"
+        vault.addLogin(origin.removePrefix("https://"), username, password, origin)
+        return "saved"
+    }
 }
 
 internal class BrowserAccount(val id: String, val title: String, val username: String)
@@ -150,7 +165,11 @@ internal class BrowserBridge(
         val key = deviceKey ?: checkNotNull(pairingKey)
         val nonce = request.copyOfRange(0, 12)
         val bytes = cipher(Cipher.DECRYPT_MODE, key, nonce, "request:${encode(epoch)}").doFinal(request, 12, request.size - 12)
-        val message = JsonParser.parseString(bytes.decodeToString()).asJsonObject
+        val message = try {
+            JsonParser.parseString(bytes.decodeToString()).asJsonObject
+        } finally {
+            bytes.fill(0)
+        }
         val now = System.currentTimeMillis()
         val timestamp = message["time"].asLong
         require(timestamp in (now - 30_000)..(now + 30_000))
@@ -183,7 +202,10 @@ internal class BrowserBridge(
             } else {
                 val origin = message["origin"].asString
                 require(BrowserExtension.site(origin) == origin)
-                val command = BrowserRequest(action, origin, message["id"]?.asString)
+                val command = BrowserRequest(
+                    action, origin, message["id"]?.asString,
+                    message["username"]?.asString, message["password"]?.asString,
+                )
                 runBlocking(ui) { handle(this@BrowserBridge, command) }.also { check(!closed && granted(id)) }
             }
         }

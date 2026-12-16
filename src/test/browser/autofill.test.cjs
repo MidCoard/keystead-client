@@ -8,19 +8,24 @@ const read = file => fs.readFileSync(path.join(__dirname, "../../main/resources/
 const origin = "https://sample.test";
 const login = { username: "alex", password: "fixture" };
 
-test("fresh installations have field controls and notifications without toolbar setup", () => {
+test("fresh installations have field controls without sign-up notifications", () => {
     const manifest = JSON.parse(read("manifest.json"));
-    assert.ok(manifest.permissions.includes("notifications"));
+    assert.ok(!manifest.permissions.includes("notifications"));
+    assert.doesNotMatch(read("worker.js"), /chrome\.notifications/);
     assert.ok(manifest.host_permissions.includes("https://*/*"));
     assert.ok(manifest.content_scripts.some(script =>
         script.matches.includes("https://*/*") && script.js.join(",") === "forms.js,watch.js" && !script.all_frames));
     assert.ok(manifest.web_accessible_resources.some(entry =>
         entry.resources.includes(manifest.icons["128"]) && entry.matches.includes("https://*/*")));
     assert.doesNotMatch(read("popup.html"), /checkbox|id="accounts"/);
+    new vm.Script(read("watch.js"));
 });
 
 function fixture() {
-    const form = { action: origin + "/login", elements: [], isConnected: true };
+    class Form {
+        querySelector() { return null; }
+    }
+    const form = Object.assign(new Form(), { action: origin + "/login", elements: [], isConnected: true });
     class Input {
         constructor(type, value) {
             Object.assign(this, { form, type, autocomplete: "", isConnected: true, value });
@@ -38,7 +43,8 @@ function fixture() {
     const window = {};
     window.top = window;
     const context = vm.createContext({
-        location: new URL(origin), window, HTMLInputElement: Input, Event, URL,
+        location: new URL(origin), window, HTMLInputElement: Input, HTMLFormElement: Form, Event, URL,
+        navigator: { userActivation: { isActive: true } },
         getComputedStyle: () => ({ visibility: "visible", opacity: "1" }),
         document: { querySelectorAll: () => fields, baseURI: origin }
     });
@@ -47,8 +53,151 @@ function fixture() {
     const fill = () => context.inspectForm(origin, login, "login", { token: "one" });
     const change = () => context.inspectForm(origin, login, "change", { token: "one" });
     const choose = anchor => context.inspectForm(origin, null, null, { token: "one", anchor });
-    return { form, user, password, select, fill, fields, Input, change, choose, signup: () => context.inspectForm(origin, login, "signup", { token: "one" }) };
+    const button = (text, type = "submit") => {
+        const control = { type, tagName: "BUTTON", textContent: text, hasAttribute: () => false,
+            getClientRects: () => [{}], closest: () => null, getAttribute: () => null };
+        form.elements.push(control);
+        return control;
+    };
+    const generatedFields = new WeakSet();
+    const insert = value => context.insertSignupPassword("one", value, generatedFields);
+    const registration = (trusted = true, edited = true) => {
+        form.elements = [...fields, ...form.elements.filter(node => node.tagName === "BUTTON")];
+        for (const field of fields) field.hasAttribute = () => false;
+        return context.submittedSignup({ target: form, isTrusted: trusted }, edited ? new Set([password]) : generatedFields);
+    };
+    return { form, user, password, select, fill, fields, Input, change, choose, button, registration, insert,
+        signup: () => context.inspectForm(origin, login, "signup", { token: "one" }) };
 }
+
+test("generator respects every enabled group, a symbol subset and ambiguous exclusions", () => {
+    const context = vm.createContext({ crypto: require("node:crypto").webcrypto });
+    vm.runInContext(read("forms.js"), context);
+    const generate = options => context.generateSignupPassword({
+        length: 24, upper: true, lower: true, digits: true, symbols: "!@", avoidAmbiguous: true, ...options
+    });
+    for (const length of [8, 24, 64]) {
+        const password = generate({ length });
+        assert.equal(password.length, length);
+        assert.match(password, /^[A-Za-z2-9!@]+$/);
+        for (const chars of [/[A-Z]/, /[a-z]/, /[2-9]/, /[!@]/]) assert.match(password, chars);
+        assert.doesNotMatch(password, /[0O1Il]/);
+    }
+    assert.match(generate({ upper: false, lower: false, symbols: null }), /^[2-9]{24}$/);
+    for (const length of [7, 10.5, 65]) assert.equal(generate({ length }), null);
+    for (const symbols of ["", "abc", "密码", " "]) assert.equal(generate({ symbols }), null);
+    for (const symbols of [null, "!!!"]) {
+        assert.equal(generate({ upper: false, lower: false, digits: false, symbols }), null);
+    }
+});
+
+test("generated password fills only the pinned registration fields and qualifies for a save offer", () => {
+    const f = fixture();
+    f.button("Sign up");
+    const confirmation = new f.Input("password", "");
+    f.fields.push(confirmation);
+    f.choose(confirmation);
+    assert.equal(f.registration(true, false), null);
+    const password = "Example-only!234";
+    assert.equal(f.insert(password), true);
+    assert.equal(f.user.value, "other");
+    assert.equal(f.password.value, password);
+    assert.equal(confirmation.value, password);
+    assert.equal(f.insert("Replacement!2345"), false);
+    assert.equal(f.registration(false, false), null);
+    assert.equal(f.registration(true, false).password, password);
+    confirmation.value = "mismatch";
+    assert.equal(f.registration(true, false), null);
+});
+
+test("generation rejects login, reset, changed controls, incompatible limits or cross-site actions", () => {
+    for (const mutate of [
+        (f, button) => { button.textContent = "Log in"; },
+        f => { f.form.action = origin + "/reset"; },
+        f => { f.form.action = "https://other.test/register"; },
+        f => { f.password.autocomplete = "current-password"; },
+        f => { f.password.maxLength = 8; },
+        f => { f.password.minLength = 24; },
+        f => { f.password.readOnly = true; },
+        f => { f.fields[1] = new f.Input("password", ""); }
+    ]) {
+        const f = fixture();
+        const button = f.button("Sign up");
+        f.choose(f.password);
+        mutate(f, button);
+        assert.equal(f.insert("Example-only!234"), false);
+        assert.equal(f.password.value, "already typed");
+    }
+    const f = fixture();
+    f.button("Sign up");
+    const confirmation = new f.Input("password", "");
+    f.fields.push(confirmation);
+    f.choose(f.password);
+    f.password.listener = () => { f.form.action = "https://other.test/"; };
+    assert.equal(f.insert("Example-only!234"), false);
+    assert.equal(confirmation.value, "");
+});
+
+test("one password with Sign up is a registration, even on a reused login form", () => {
+    const f = fixture();
+    f.button("Continue with Google", "button");
+    f.button("Continue with Apple", "button");
+    f.button("Log in", "button");
+    const action = f.button("Sign up");
+    assert.equal(f.choose(f.user).kind, "signup");
+    assert.equal(f.choose(f.password).kind, "signup");
+    assert.equal(f.signup(), null);
+    assert.equal(f.password.value, "already typed");
+    assert.equal(f.registration().username, f.user.value);
+    action.textContent = "Log in";
+    assert.equal(f.select().kind, "login");
+    assert.equal(f.registration(), null);
+    action.textContent = "注册";
+    assert.equal(f.fill(), null);
+    assert.equal(f.password.value, "already typed");
+});
+
+test("secondary links, hidden actions and registration URLs do not override a login button", () => {
+    const f = fixture();
+    f.form.action = origin + "/signup";
+    f.button("Register", "button");
+    f.button("Sign up").getClientRects = () => [];
+    f.button("登录");
+    assert.equal(f.select().kind, "login");
+    assert.equal(f.registration(), null);
+    assert.equal(f.fill(), "filled");
+});
+
+test("a switch to sign-up during username entry stops the password fill", () => {
+    const f = fixture();
+    const action = f.button("Log in");
+    assert.equal(f.select().kind, "login");
+    f.user.listener = () => { action.textContent = "Sign up with email"; };
+    assert.equal(f.fill(), null);
+    assert.equal(f.password.value, "already typed");
+});
+
+test("only an edited, trusted same-site registration with matching passwords can be offered", () => {
+    const f = fixture();
+    assert.equal(f.registration(), null);
+    f.form.action = origin + "/register";
+    f.password.autocomplete = "new-password";
+    assert.equal(f.registration(false), null);
+    assert.equal(f.registration(true, false), null);
+    assert.equal(f.registration().username, f.user.value);
+    const confirm = new f.Input("password", "mismatch");
+    f.fields.push(confirm);
+    assert.equal(f.registration(), null);
+    confirm.value = f.password.value;
+    assert.equal(f.registration().password, f.password.value);
+    f.password.autocomplete = "current-password";
+    assert.equal(f.registration(), null);
+    f.password.autocomplete = "new-password";
+    f.form.action = "https://other.test/signup";
+    assert.equal(f.registration(), null);
+    f.form.action = origin + "/reset";
+    assert.equal(f.registration(), null);
+});
 
 test("inspection leaves existing entries alone, explicit choice replaces both only once", () => {
     const f = fixture();
@@ -104,7 +253,10 @@ test("worker binds messages to the sender document and never replies with a pass
         scripting: { executeScript: async opts => { injection = opts; return [{ result: "filled" }]; } },
         i18n: { getUILanguage: () => "zh" }
     };
-    const context = vm.createContext({ chrome, URL, TextEncoder, atob, crypto: require("node:crypto").webcrypto, importScripts() {} });
+    const context = vm.createContext({
+        chrome, URL, TextEncoder, atob, crypto: require("node:crypto").webcrypto, importScripts() {},
+        setTimeout: (fn, ms) => setTimeout(fn, ms).unref()
+    });
     for (const file of ["forms.js", "bridge.js", "worker.js"]) vm.runInContext(read(file), context);
     context.deviceConnection = async value => value === undefined ? saved : saved = value;
     context.vaultRequest = async (_, site, action) => {
@@ -144,6 +296,10 @@ test("worker binds messages to the sender document and never replies with a pass
     assert.equal(locked.status, "locked");
     assert.match(locked.unlockLabel, /Touch ID/);
     assert.equal(requested.action, "list");
+    for (const type of ["list", "update", "fill"]) {
+        assert.equal((await call({ type, id: "a", kind: "signup", token: "t" })).status, "blocked");
+    }
+    assert.equal(injection, undefined);
     assert.equal((await call({ type: "update" })).status, "blocked");
     assert.equal((await call({ type: "update", id: "test", origin: "https://other.test" })).status, "locked");
     assert.deepEqual(requested, { site: origin, action: "update" });
@@ -154,6 +310,39 @@ test("worker binds messages to the sender document and never replies with a pass
     assert.equal(injection.args[0], origin);
     assert.deepEqual(Object.keys(result), ["status"]);
     assert.equal(result.status, "filled");
+
+    const stage = () => call({ type: "stageSignup", ...login });
+    const redirect = { ...sender, documentId: "after", url: origin + "/welcome" };
+    const offer = await stage();
+    assert.equal(offer.status, "pending");
+    assert.equal(JSON.stringify(offer).includes(login.password), false);
+    assert.equal((await call({ type: "pendingSignup" }, redirect)).token, offer.token);
+    const submit = { type: "saveSignup", token: offer.token, origin: "https://other.test" };
+    assert.equal((await call(submit, { ...sender, tab: { id: 77, active: true } })).status, "blocked");
+    assert.equal((await call({ ...submit, token: "wrong" })).status, "blocked");
+    assert.equal(requested.action, "fill");
+    assert.equal((await call(submit, redirect)).status, "locked");
+    const originalRequest = context.vaultRequest;
+    let writes = 0;
+    context.vaultRequest = async (_, site, action, id, item) => {
+        assert.equal(site, origin);
+        assert.equal(action, "saveSignup");
+        assert.equal(item.username, login.username);
+        assert.equal(item.password, login.password);
+        writes++;
+        return { status: "saved" };
+    };
+    const replies = await Promise.all([call(submit, redirect), call(submit, redirect)]);
+    assert.deepEqual(replies.map(reply => reply.status).sort(), ["blocked", "saved"]);
+    assert.equal((await call(submit, redirect)).status, "blocked");
+    const dismissed = await stage();
+    await call({ type: "dismissSignup", token: dismissed.token });
+    assert.equal((await call({ ...submit, token: dismissed.token })).status, "blocked");
+    const other = await stage();
+    const foreign = { ...redirect, origin: "https://other.test", url: "https://other.test/" };
+    assert.equal((await call({ ...submit, token: other.token }, foreign)).status, "blocked");
+    assert.equal(writes, 1);
+    context.vaultRequest = originalRequest;
     const forget = () => call({ type: "unpair", deviceId: "aadabbbb" }, popup);
     const unpaired = await forget();
     assert.equal(unpaired.status, "unpaired");

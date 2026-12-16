@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "top.focess"
-version = "1.2.0"
+version = "1.2.1"
 
 val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
 val isWindowsHost = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)

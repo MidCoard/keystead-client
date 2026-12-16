@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import top.focess.keystead.client.DeviceUnlockUiModel
 import top.focess.keystead.client.VaultUnlockMethod
@@ -160,13 +159,10 @@ fun UnlockScreen(
                     VaultUnlockMethod.MASTER_PASSWORD -> {
                         val focus = remember { FocusRequester() }
                         LaunchedEffect(focus) { focus.requestFocus() }
-                        OutlinedTextField(
+                        MasterPasswordField(
                             masterPassword,
                             onMasterPasswordChange,
-                            label = { Text(strings.masterPassword) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            keyboardOptions = SubmitKeyboardOptions,
+                            label = strings.masterPassword,
                             keyboardActions =
                                 submitKeyboardActions(masterPassword.isNotBlank() && !busy, onOpen),
                             modifier = Modifier.fillMaxWidth().focusRequester(focus),

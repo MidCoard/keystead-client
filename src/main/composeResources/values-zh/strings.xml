@@ -554,7 +554,7 @@
     <string name="no_matches">没有符合条件的密钥项</string>
     <string name="record_info">记录信息</string>
     <string name="browser_title">浏览器自动填充</string>
-    <string name="browser_help">在 Chrome 或 Edge 的登录框旁点击 Keystead 即可填充。注册提醒默认开启。</string>
+    <string name="browser_help">点击登录框内的 Keystead 图标填充账号。注册成功后，点击「保存到 Keystead」即可保存新账号。</string>
     <string name="browser_folder">显示文件夹</string>
     <string name="browser_pair">复制配对码</string>
     <string name="browser_disconnect">撤销授权</string>

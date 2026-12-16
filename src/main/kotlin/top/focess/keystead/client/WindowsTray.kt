@@ -5,99 +5,127 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import java.awt.EventQueue
-import java.awt.Font
-import java.awt.GraphicsEnvironment
-import java.awt.MenuItem
-import java.awt.PopupMenu
-import java.awt.SystemTray
-import java.awt.Toolkit
-import java.awt.TrayIcon
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
+import com.sun.jna.Native
+import com.sun.jna.Structure
+import com.sun.jna.WString
+import com.sun.jna.platform.win32.BaseTSD.ULONG_PTR
+import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.WinDef.HBRUSH
+import com.sun.jna.platform.win32.WinDef.HMENU
+import com.sun.jna.platform.win32.WinDef.HWND
+import com.sun.jna.platform.win32.WinDef.POINT
+import com.sun.jna.platform.win32.WinDef.RECT
+import com.sun.jna.win32.StdCallLibrary
 import java.awt.image.BufferedImage
 import top.focess.keystead.client.i18n.Strings
 
-/** Native Windows menus need their own font; Compose's text fallback does not apply. */
 @Composable
 internal fun WindowsTray(
     image: BufferedImage,
     vaultOpen: Boolean,
+    shortcutReady: Boolean,
     strings: Strings,
     onOpen: () -> Unit,
+    onQuickAccess: () -> Unit,
     onLock: () -> Unit,
     onQuit: () -> Unit,
+    onUnavailable: () -> Unit,
 ) {
-    val openAction = rememberUpdatedState(onOpen)
-    val lockAction = rememberUpdatedState(onLock)
-    val quitAction = rememberUpdatedState(onQuit)
-    val tray = remember(image) {
-        WindowsTrayMenu(image, { openAction.value() }, { lockAction.value() }, { quitAction.value() })
+    val menu = remember(strings, vaultOpen, shortcutReady) { WindowsTrayMenu(strings, vaultOpen, shortcutReady) }
+    val select = rememberUpdatedState<(TrayCommand) -> Unit> { command ->
+        when (command) {
+            TrayCommand.OPEN -> onOpen()
+            TrayCommand.QUICK_ACCESS -> onQuickAccess()
+            TrayCommand.LOCK -> if (vaultOpen) onLock()
+            TrayCommand.QUIT -> onQuit()
+        }
     }
+    val tray = remember(image) { WindowsTrayHost(image, menu, { select.value(it) }, onUnavailable) }
     DisposableEffect(tray) {
-        onTrayEventThread {
-            tray.update(strings, vaultOpen)
-            SystemTray.getSystemTray().add(tray.icon)
-        }
-        onDispose { onTrayEventThread { SystemTray.getSystemTray().remove(tray.icon) } }
+        tray.start()
+        onDispose { tray.close() }
     }
-    SideEffect { onTrayEventThread { tray.update(strings, vaultOpen) } }
+    SideEffect { tray.update(menu) }
 }
 
-private class WindowsTrayMenu(image: BufferedImage, onOpen: () -> Unit, onLock: () -> Unit, onQuit: () -> Unit) {
-    private val open = MenuItem().apply { addActionListener { onOpen() } }
-    private val lock = MenuItem().apply { addActionListener { onLock() } }
-    private val quit = MenuItem().apply { addActionListener { onQuit() } }
-    private val menu = PopupMenu().apply {
-        add(open)
-        add(lock)
-        addSeparator()
-        add(quit)
+internal enum class TrayCommand(val id: Int) { OPEN(1), QUICK_ACCESS(2), LOCK(3), QUIT(4) }
+
+internal class WindowsTrayMenu(
+    private val strings: Strings,
+    private val vaultOpen: Boolean,
+    private val shortcutReady: Boolean,
+) {
+    val tooltip = "${strings.appTitle} — ${if (vaultOpen) strings.vaultOpen else strings.vaultLocked}"
+
+    fun show(owner: HWND, point: POINT): TrayCommand? = withMenu { menu ->
+        val user = User32.INSTANCE
+        val flags = TPM_RETURNCMD or TPM_NONOTIFY or TPM_RIGHTBUTTON or TPM_BOTTOMALIGN
+        user.SetForegroundWindow(owner)
+        try {
+            val id = menus.TrackPopupMenu(menu, flags, point.x, point.y, 0, owner, null)
+            TrayCommand.entries.firstOrNull { it.id == id }
+        } finally {
+            // Let the tray window's message loop finish the foreground transition.
+            user.PostMessage(owner, WM_NULL, null, null)
+        }
     }
-    private val trayImage = KeysteadBrand.trayImage(image, SystemTray.getSystemTray().trayIconSize)
-    val icon = TrayIcon(trayImage, "Keystead", menu).apply {
-        isImageAutoSize = true
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(event: MouseEvent) {
-                if (event.button == MouseEvent.BUTTON1 && event.clickCount == 1) onOpen()
+
+    internal fun <T> withMenu(block: (HMENU) -> T): T? {
+        val menu = menus.CreatePopupMenu() ?: return null
+        try {
+            // All tray items are commands. Don't reserve a column for check marks.
+            menus.SetMenuInfo(menu, TrayMenuInfo().apply { dwStyle = MNS_NOCHECK })
+
+            fun item(command: TrayCommand, text: String, enabled: Boolean = true): Boolean {
+                val flags = if (enabled) 0 else MF_GRAYED
+                // Keep a font-relative inset without restoring the full check-mark column.
+                return menus.AppendMenuW(menu, flags, ULONG_PTR(command.id.toLong()), WString("\u2002\u2002$text"))
             }
-        })
-        // Windows also sends an action event for keyboard activation.
-        addActionListener { onOpen() }
-    }
-    private var labels: List<String>? = null
 
-    fun update(strings: Strings, vaultOpen: Boolean) {
-        val state = if (vaultOpen) strings.vaultOpen else strings.vaultLocked
-        val tooltip = "${strings.appTitle} — $state"
-        if (icon.toolTip != tooltip) icon.toolTip = tooltip
-        if (lock.isEnabled != vaultOpen) lock.isEnabled = vaultOpen
-        val updatedLabels = listOf(strings.openApplication, strings.lock, strings.quit)
-        if (labels == updatedLabels) return
-        labels = updatedLabels
-        val font = windowsTrayFont(updatedLabels.joinToString(""))
-        menu.font = font
-        listOf(open, lock, quit).zip(updatedLabels).forEach { (item, label) ->
-            item.font = font
-            item.label = label
+            val shortcut = if (shortcutReady) "\t" + QuickAccessShortcut.label else ""
+            if (!item(TrayCommand.OPEN, strings.openApplication)) return null
+            if (!item(TrayCommand.QUICK_ACCESS, strings.quickAccess + shortcut)) return null
+            if (!item(TrayCommand.LOCK, strings.lock, vaultOpen)) return null
+            if (!menus.AppendMenuW(menu, MF_SEPARATOR, ULONG_PTR(0), null)) return null
+            if (!item(TrayCommand.QUIT, strings.quit)) return null
+            return block(menu)
+        } finally {
+            menus.DestroyMenu(menu)
         }
     }
 }
 
-internal fun windowsTrayFont(text: String): Font {
-    val systemFont = Toolkit.getDefaultToolkit().getDesktopProperty("win.menu.font") as? Font
-        ?: Font(Font.DIALOG, Font.PLAIN, 12)
-    if (text.all { it.code < 128 } && systemFont.canDisplayUpTo(text) == -1) return systemFont
-    val families = GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
-    // Prefer a physical CJK font: native AWT menus cannot rely on Compose/Skia fallback.
-    val candidates = listOf("Microsoft YaHei UI", "Microsoft YaHei", "SimSun")
-        .filter { it in families }
-        .map { Font(it, systemFont.style, systemFont.size).deriveFont(systemFont.size2D) }
-    return (candidates + listOf(systemFont) + families.sorted().map { Font(it, systemFont.style, systemFont.size) })
-        .firstOrNull { it.canDisplayUpTo(text) == -1 }
-        ?: Font(Font.DIALOG, systemFont.style, systemFont.size)
+private const val WM_NULL = 0
+private const val MIM_STYLE = 0x0010
+private const val MNS_NOCHECK = Int.MIN_VALUE
+private const val MF_GRAYED = 0x0001
+private const val MF_SEPARATOR = 0x0800
+private const val TPM_RIGHTBUTTON = 0x0002
+private const val TPM_BOTTOMALIGN = 0x0020
+private const val TPM_NONOTIFY = 0x0080
+private const val TPM_RETURNCMD = 0x0100
+
+private val menus by lazy { Native.load("user32", WindowsMenuApi::class.java) }
+
+@Structure.FieldOrder("cbSize", "fMask", "dwStyle", "cyMax", "hbrBack", "dwContextHelpID", "dwMenuData")
+internal class TrayMenuInfo : Structure() {
+    @JvmField var cbSize = 0
+    @JvmField var fMask = MIM_STYLE
+    @JvmField var dwStyle = 0
+    @JvmField var cyMax = 0
+    @JvmField var hbrBack: HBRUSH? = null
+    @JvmField var dwContextHelpID = 0
+    @JvmField var dwMenuData = ULONG_PTR(0)
+
+    init {
+        cbSize = size()
+    }
 }
 
-private fun onTrayEventThread(action: () -> Unit) {
-    if (EventQueue.isDispatchThread()) action() else EventQueue.invokeAndWait(action)
+private interface WindowsMenuApi : StdCallLibrary {
+    fun CreatePopupMenu(): HMENU?
+    fun SetMenuInfo(menu: HMENU, info: TrayMenuInfo): Boolean
+    fun AppendMenuW(menu: HMENU, flags: Int, id: ULONG_PTR, label: WString?): Boolean
+    fun TrackPopupMenu(menu: HMENU, flags: Int, x: Int, y: Int, reserved: Int, owner: HWND, rect: RECT?): Int
+    fun DestroyMenu(menu: HMENU): Boolean
 }

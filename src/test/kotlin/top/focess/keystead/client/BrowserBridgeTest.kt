@@ -21,6 +21,68 @@ import kotlin.test.assertTrue
 
 class BrowserBridgeTest {
     @Test
+    fun unicodeMasterAndWebsitePasswordsSurviveReopening() {
+        val directory = Files.createTempDirectory("keystead-unicode")
+        try {
+            val file = directory.resolve("vault.kvault")
+            val passphrase = "测试-Éclair-🔑-123"
+            val password = "混合-Paßword-🔐"
+            LocalVaultSession.openOrCreate(file, passphrase.toCharArray()).use { vault ->
+                val request = BrowserRequest("saveSignup", "https://example.org", null, "alex", password)
+                assertEquals("saved", request.saveSignup(vault))
+            }
+            LocalVaultSession.openOrCreate(file, passphrase.toCharArray()).use { vault ->
+                assertEquals(password, vault.revealPassword(vault.listSecrets().single().id))
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun signupCreatesOneLoginWithoutOverwritingExistingPasswords() {
+        val directory = Files.createTempDirectory("keystead-signup")
+        try {
+            LocalVaultSession.openOrCreate(directory.resolve("vault.kvault"), "master-password".toCharArray()).use { vault ->
+                fun save(origin: String, password: String, id: String? = null) =
+                    BrowserRequest("saveSignup", origin, id, "alice", password).saveSignup(vault)
+
+                val site = "https://example.org"
+                assertEquals("blocked", save("http://example.org", "test"))
+                assertEquals("blocked", save(site, ""))
+                assertEquals("blocked", save(site, "test", "existing"))
+                assertTrue(vault.listSecrets().isEmpty())
+                val key = ByteArray(32).also(SecureRandom()::nextBytes)
+                BrowserBridge("fixture", "fixture.kvault", restoredKey = key) { _, request ->
+                    BrowserReply(request.saveSignup(vault))
+                }.use { bridge ->
+                    HttpClient.newHttpClient().use { client ->
+                        fun post(bytes: ByteArray): ByteArray {
+                            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${bridge.port}/keystead"))
+                                .header("Origin", BrowserExtension.origin)
+                                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build()
+                            return client.send(request, HttpResponse.BodyHandlers.ofByteArray()).body()
+                        }
+                        val encoded = Base64.getEncoder().encodeToString(key)
+                        val payload = encrypt(encoded, "saveSignup", post(byteArrayOf()))
+                        val reply = decrypt(encoded, payload, post(payload))
+                        assertEquals("saved", reply["status"].asString)
+                        assertFalse(reply.has("password"))
+                    }
+                }
+                assertEquals("duplicate", save(site, "replacement"))
+                val item = vault.listSecrets().single()
+                assertEquals(site, item.url)
+                assertEquals("alice", item.username)
+                assertEquals("test-only", vault.revealPassword(item.id))
+                assertEquals("saved", save("https://other.example.org", "another"))
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun updateDraftKeepsTheLoginIdentityAndRequiresExplicitReplacement() {
         val directory = Files.createTempDirectory("keystead-update")
         try {
@@ -210,7 +272,8 @@ class BrowserBridgeTest {
     private fun encrypt(key: String, action: String, epoch: ByteArray, toolbar: Boolean = false): ByteArray {
         val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
         val site = if (toolbar) "" else ""","origin":"https://example.org""""
-        val body = """{"time":${System.currentTimeMillis()},"action":"$action"$site}"""
+        val signup = if (action == "saveSignup") ""","username":"alice","password":"test-only"""" else ""
+        val body = """{"time":${System.currentTimeMillis()},"action":"$action"$site$signup}"""
         return nonce + cipher(key, nonce, Cipher.ENCRYPT_MODE, "request:${Base64.getEncoder().encodeToString(epoch)}").doFinal(body.toByteArray())
     }
 

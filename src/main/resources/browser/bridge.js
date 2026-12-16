@@ -33,7 +33,7 @@ async function importDeviceKey(encoded) {
     }
 }
 
-async function vaultRequest(connection, site, action, id) {
+async function vaultRequest(connection, site, action, id, signup) {
     if (!connection) throw new Error("unpaired");
     if (!/^\d{4,5}$/.test(connection.port)) throw new Error("invalid");
     const { key, port } = connection;
@@ -49,16 +49,24 @@ async function vaultRequest(connection, site, action, id) {
     if (epoch.length !== 32) throw new Error("offline");
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const browser = action === "pair" ? (/Edg\//.test(navigator.userAgent) ? "Edge" : "Chrome") : undefined;
-    const plaintext = encoder.encode(JSON.stringify({ action, id, origin: site, browser, time: Date.now() }));
-    const ciphertext = await crypto.subtle.encrypt({
-        name: "AES-GCM", iv, additionalData: encoder.encode("request:" + toBase64(epoch))
-    }, key, plaintext);
+    const plaintext = encoder.encode(JSON.stringify({
+        action, id, origin: site, browser, time: Date.now(),
+        username: signup?.username, password: signup?.password
+    }));
+    let ciphertext;
+    try {
+        ciphertext = await crypto.subtle.encrypt({
+            name: "AES-GCM", iv, additionalData: encoder.encode("request:" + toBase64(epoch))
+        }, key, plaintext);
+    } finally {
+        plaintext.fill(0);
+    }
     const data = await post(new Blob([iv, ciphertext]));
     const result = await crypto.subtle.decrypt({
         name: "AES-GCM", iv: data.slice(0, 12), additionalData: encoder.encode("reply:" + toBase64(iv))
     }, key, data.slice(12));
     const reply = JSON.parse(new TextDecoder().decode(result));
-    if (!["ok", "paired", "unpaired", "created", "editing", "locked", "unlocking", "desktop"].includes(reply.status)) throw new Error(reply.status);
+    if (!["ok", "paired", "unpaired", "created", "editing", "locked", "unlocking", "desktop", "saved", "duplicate"].includes(reply.status)) throw new Error(reply.status);
     return reply;
 }
 

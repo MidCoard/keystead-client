@@ -42,6 +42,7 @@ async function toolbarAction(message) {
         } catch {
             // Forget this profile even if the desktop app is offline or already revoked it.
         }
+        signups.clear();
         await deviceConnection(null);
         await showDeviceId().catch(() => {});
         return { status: "unpaired", revoked, deviceId: connection.deviceId };
@@ -69,14 +70,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 async function handleMessage(message, sender) {
-    if (message.type === "detect") {
-        await notify(message, sender);
-        return { status: "ok" };
-    }
-    if (!["list", "unlock", "fill", "create", "update"].includes(message.type) ||
-        !sender.tab.active || (sender.documentLifecycle && sender.documentLifecycle !== "active")) {
+    if (!sender.tab.active || (sender.documentLifecycle && sender.documentLifecycle !== "active")) {
         return { status: "blocked" };
     }
+    if (["stageSignup", "pendingSignup", "dismissSignup", "saveSignup"].includes(message.type)) {
+        return handleSignup(message, sender);
+    }
+    if (!["list", "unlock", "fill", "create", "update"].includes(message.type)) return { status: "blocked" };
+    if (message.kind === "signup") return { status: "blocked" };
     const site = sender.origin;
     const connection = await deviceConnection();
     if (message.type === "fill") {
@@ -94,20 +95,56 @@ async function handleMessage(message, sender) {
     };
 }
 
-async function notify(message, sender) {
-    const tabId = sender.tab.id;
-    if (message.kind !== "signup" || !sender.tab.active) return;
-    const key = "notice:" + tabId;
-    const last = (await chrome.storage.session.get(key))[key];
-    if (last && Date.now() - last < 60000) return;
-    await chrome.storage.session.set({ [key]: Date.now() });
-    const zh = chrome.i18n.getUILanguage().startsWith("zh");
-    await chrome.notifications.create("signup:" + tabId, {
-        type: "basic", iconUrl: "keystead-icon.png", title: "Keystead · " + new URL(sender.origin).host,
-        message: zh ? "发现注册表单。点击输入框旁的 Keystead 图标创建账号。" :
-            "Sign-up form detected. Use Keystead beside the field to create a login."
-    });
+// Only an explicit Save sends a registration to the desktop. Keep the candidate
+// in this worker's memory across a same-origin navigation, never in browser storage.
+const signups = new Map();
+chrome.tabs.onRemoved.addListener(tabId => signups.delete(tabId));
+
+async function handleSignup(message, sender) {
+    const tab = sender.tab.id;
+    const origin = sender.origin;
+    const blocked = { status: "blocked" };
+    if (message.type === "stageSignup") {
+        const { username, password } = message;
+        signups.delete(tab);
+        if (typeof username !== "string" || !username.trim() || username.length > 320 ||
+            typeof password !== "string" || !password.trim() || password.length > 1024) return blocked;
+        const grant = await deviceConnection();
+        if (!grant) return blocked;
+        const token = crypto.randomUUID();
+        const expires = Date.now() + 90000;
+        signups.set(tab, { origin, username, password, token, expires, deviceId: grant.deviceId });
+        setTimeout(() => {
+            if (signups.get(tab)?.token === token) signups.delete(tab);
+        }, 90000);
+        return { status: "pending", token, expires };
+    }
+
+    const item = signups.get(tab);
+    if (!item && message.type === "pendingSignup") {
+        return { status: await deviceConnection() ? "paired" : "unpaired" };
+    }
+    if (!item) return blocked;
+    if (item.origin !== origin || Date.now() >= item.expires) {
+        signups.delete(tab);
+        return message.type === "pendingSignup" && await deviceConnection() ? { status: "paired" } : blocked;
+    }
+    if (message.type === "pendingSignup") {
+        return { status: "pending", token: item.token, expires: item.expires };
+    }
+    if (message.token !== item.token || item.busy) return blocked;
+    if (message.type === "dismissSignup") {
+        signups.delete(tab);
+        return { status: "dismissed" };
+    }
+    item.busy = true;
+    try {
+        const grant = await deviceConnection();
+        if (!grant || grant.deviceId !== item.deviceId || signups.get(tab) !== item) return blocked;
+        const reply = await vaultRequest(grant, origin, "saveSignup", undefined, item);
+        if (["saved", "duplicate"].includes(reply.status) && signups.get(tab) === item) signups.delete(tab);
+        return { status: reply.status };
+    } finally {
+        item.busy = false;
+    }
 }
-
-
-chrome.tabs.onRemoved.addListener(tabId => chrome.storage.session.remove("notice:" + tabId));

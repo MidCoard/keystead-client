@@ -100,7 +100,18 @@ private data class RestoredServerAuth(
     val username: String,
 )
 
-fun main(args: Array<String>) = application {
+private val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+fun main(args: Array<String>) {
+    // Direct3D can stretch the entire Skia surface at fractional Windows display scales.
+    // Select the renderer before Compose initializes Skiko, preserving explicit overrides.
+    if (isWindows && System.getProperty("skiko.renderApi") == null && System.getenv("SKIKO_RENDER_API") == null) {
+        System.setProperty("skiko.renderApi", "OPENGL")
+    }
+    runDesktop(args)
+}
+
+private fun runDesktop(args: Array<String>) = application {
     val brandImage =
         remember {
             KeysteadBrand.loadIconImage().also(KeysteadBrand::installDesktopIcon)
@@ -127,14 +138,18 @@ fun main(args: Array<String>) = application {
     }
     val trayEnabled = remember { DesktopTrayPolicy.isEnabled(isTraySupported, args.asList()) }
     val trayStrings = desktopController.locale.strings
-    if (trayEnabled && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+    var useWindowsTray by remember { mutableStateOf(isWindows) }
+    if (trayEnabled && useWindowsTray) {
         WindowsTray(
             image = brandImage,
             strings = trayStrings,
             vaultOpen = desktopController.vaultOpen,
+            shortcutReady = desktopController.shortcutReady,
             onOpen = mainWindow::open,
+            onQuickAccess = { desktopController.onQuickAccess() },
             onLock = desktopController::lockVault,
             onQuit = ::exitApplication,
+            onUnavailable = { useWindowsTray = false },
         )
     } else if (trayEnabled) {
         Tray(
@@ -2445,6 +2460,26 @@ fun KeysteadClientApp(
                 if (editorOccupied()) return BrowserReply("draft")
                 addSecretForSite(request.origin)
                 return BrowserReply("created")
+            }
+            "saveSignup" -> {
+                val result = CompletableDeferred<BrowserReply>()
+                runAction(
+                    group = UiActionGroup.VAULT,
+                    isCurrent = { session === current && browsers.authorized(active) },
+                    onError = { result.complete(BrowserReply("failed")) },
+                    onFinally = { result.complete(BrowserReply("locked")) },
+                    work = {
+                        val outcome = request.saveSignup(current)
+                        outcome to if (outcome == "saved") readVaultUiSnapshot(current) else null
+                    },
+                ) { (outcome, snapshot) ->
+                    if (snapshot != null) {
+                        applyVaultUiSnapshot(snapshot)
+                        status = strings.savedSecret
+                    }
+                    result.complete(BrowserReply(outcome))
+                }
+                return result.await()
             }
             "fill", "update" -> {
                 val updating = request.action == "update"

@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import top.focess.keystead.client.ServerAvailability
 import top.focess.keystead.client.ServerVaultAccessRequest
@@ -134,20 +133,16 @@ internal fun ServerRestorePanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedTextField(
+            MasterPasswordField(
                 value = newMasterPassphrase,
                 onValueChange = onNewMasterPassphraseChange,
-                label = { Text(strings.newVaultMasterPassphrase) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                label = strings.newVaultMasterPassphrase,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            MasterPasswordField(
                 value = newMasterPassphraseConfirmation,
                 onValueChange = onNewMasterPassphraseConfirmationChange,
-                label = { Text(strings.confirmNewVaultMasterPassphrase) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                label = strings.confirmNewVaultMasterPassphrase,
                 isError = !masterPassphrasesMatch,
                 supportingText =
                     if (!masterPassphrasesMatch) {
@@ -155,7 +150,6 @@ internal fun ServerRestorePanel(
                     } else {
                         null
                     },
-                keyboardOptions = SubmitKeyboardOptions,
                 keyboardActions = submitKeyboardActions(model.canRestore, onRestore),
                 modifier = Modifier.fillMaxWidth(),
             )

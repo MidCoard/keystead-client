@@ -40,16 +40,22 @@ In **Secrets**, use the shield beside Filters to see exposed, weak, reused and e
 
 While Keystead is running, press **Option + Command + K** on macOS or **Ctrl + Alt + K** on Windows. Unlock the vault if prompted. You can also open **Filters → Quick access**. Type to search logins and choose a row with the arrow keys. **Enter** copies the password, **Shift + Enter** copies the username, and **Escape** closes the panel. Keystead tries to clear its clipboard item after 30 seconds or on lock.
 
+On Windows, vault master password fields skip the input method editor (IME). They still accept Unicode through direct keyboard input or paste. Other fields keep their normal input methods.
+
 ## Browser autofill (Chrome and Edge)
 
 1. Unlock your vault. In **Settings → Browser autofill**, choose **Set up extension**. Choose **Open Chrome** or **Open Edge** in the setup dialog.
 2. If the page does not open, copy the corresponding address (`chrome://extensions/` or `edge://extensions/`) into the browser. Turn on Developer mode, choose **Load unpacked**, and select the folder shown in Keystead. Pin Keystead to your toolbar.
 3. Choose **Copy pairing code** in Keystead. Paste the code into the toolbar extension to pair automatically. You can also type it and press Enter.
-4. Allow HTTPS site access and notifications when prompted. The input button and sign-up notifications are enabled by default. Reload previously open pages. On a supported form, click the Keystead icon beside the field and choose an account. This replaces existing entries and leaves submission to you. The saved login must match the HTTPS origin, including the subdomain and port.
-5. On a sign-up page, choose **New login** to open a draft in Keystead. Save the login there and return to the form to fill it.
+4. Allow HTTPS site access and reload previously open pages. Click the Keystead icon inside a field and choose an account. This replaces existing entries and leaves submission to you. The saved login must match the HTTPS origin, including the subdomain and port.
+5. After a supported registration succeeds, click **Save to Keystead** to add the login to the paired, unlocked vault. An existing login with the same origin and username stays unchanged. If the site redirects to another origin or provides no recognizable success message or sign-out control, use **New login** to open a draft instead.
 6. If the paired vault locks, choose **Unlock with Touch ID** or **Unlock with Windows Hello** beside the field and approve the system prompt. Set up **Local login** first. Otherwise unlock in Keystead. Never enter the vault passphrase into the web page.
 
 Press **Alt + Down Arrow** (Option + Down Arrow on Mac) in a login field to open the account chooser. A matching username appears first. Use the arrow keys and Enter to choose a login. On a password-change form marked with current and new password fields, autofill targets the current password only. Choose **Update saved password** to edit the matching login in Keystead. Enter the new password there and save after the site accepts the change. The extension leaves the new password on the page.
+
+On a recognized sign-up form, click the Keystead icon in a password field or press **Alt + Down Arrow** to generate a password locally. Adjust the length (8–64, subject to the fields' limits), character types and allowed symbols. Choose **Fill password** to enter the same password in the confirmation field as well. Keystead leaves the username and submission to you. Saved accounts and password updates stay hidden during sign-up.
+
+When you submit a recognized sign-up form with a password you typed or generated, the paired extension holds the login in memory for up to 90 seconds in that tab and origin. Only clicking **Save to Keystead** sends it to the desktop over the encrypted connection. Dismissing the offer, closing the tab or unpairing discards it.
 
 The one-time code contains a loopback port and a random 32-byte pairing key. It expires two minutes after generation or sooner if the vault locks before pairing, the code is replaced, or the desktop app exits. After 30 seconds Keystead clears the clipboard if it still contains the code.
 
@@ -128,12 +134,15 @@ Run tests:
 .\gradlew.bat test --no-daemon
 ```
 
-The Windows tray retains the native AWT popup menu. Windows builds extend the JDK's
-font configuration with Chinese in its default font sequence: JDK 25 otherwise
-replaces Chinese menu characters with missing-glyph boxes under UTF-8. Both `run`
-and the portable launcher load this configuration; the portable path is relative
-to the application directory. `WindowsTrayTest` checks native AWT character
-conversion in fresh English and Chinese JVMs with the packaged module set.
+On Windows, Keystead defaults to OpenGL to keep the window sharp at fractional
+display scales. An explicit `SKIKO_RENDER_API` or `-Dskiko.renderApi` still takes
+precedence.
+
+Right-clicking the Windows tray icon opens a native Win32 menu. Windows draws the
+localized labels and shows the Quick Access shortcut only when registration
+succeeds. Lock is disabled while the vault is locked. `WindowsTrayTest` checks
+the native commands, labels and enabled states in both languages. It also checks
+the Chinese font fallback used by AWT with the packaged runtime modules.
 
 Run the opt-in two-client end-to-end test against a real server:
 

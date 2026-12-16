@@ -554,7 +554,7 @@
     <string name="no_matches">No matching secrets</string>
     <string name="record_info">Record info</string>
     <string name="browser_title">Browser autofill</string>
-    <string name="browser_help">Use Keystead beside login fields in Chrome and Edge. Sign-up notifications are on by default.</string>
+    <string name="browser_help">Click the Keystead icon inside a login field to fill it. After signing up, choose Save to Keystead to save your new login.</string>
     <string name="browser_folder">Show folder</string>
     <string name="browser_pair">Copy pairing code</string>
     <string name="browser_disconnect">Revoke</string>
